@@ -257,7 +257,7 @@ M2Board::M2Board(Images images)
 M2Board::M2Board(Images images)
     : img_(std::move(images)), ram_(0x20000), work_(0x100000), cpuctl_(0x1000), backup_(0x4000, 0xff), tile_(0x10000),
       chr_(0x80000), palette_(0x4000), xlat_(0xc000), tex0_(0x200000), tex1_(0x200000), luma_(0x20000), fb_a_(0x80000),
-      fb_b_(0x80000), comm_(0x4000), pages_(size_t(1) << (32 - kPageBits)), tgp_(img_.copro_tables, img_.copro_data) {
+      fb_b_(0x80000), comm_(0x4000), pages_(size_t(1) << (32 - kPageBits)), tgp_(img_.copro_tables, std::move(img_.copro_data)) {
     // MAME model2_base_mem and model2_tgp_mem, then model2o_mem or model2a_crx_mem
     map(0x00000000, 0x001fffff, Rom, img_.program.data());
     if (crx()) {
@@ -306,8 +306,11 @@ M2Board::M2Board(Images images)
     map_rom(0x02000000, 0x03ffffff, RomRegion::MainData, 0);
     map_rom(0x06000000, 0x06ffffff, RomRegion::MainData, 0x1000000);
 #else
-    map(0x02000000, 0x03ffffff, Rom, img_.main_data.data());
-    map(0x06000000, 0x06ffffff, Rom, img_.main_data.data() + 0x1000000);
+    // A frontend short of memory may pass main_data without its blank tail (whole MBs);
+    // the rest stays unmapped and reads 0, as the zero-filled image does.
+    const uint32_t main_size = uint32_t(std::min<size_t>(img_.main_data.size(), 0x2000000));
+    map(0x02000000, 0x02000000 + main_size - 1, Rom, img_.main_data.data());
+    if (main_size > 0x1000000) map(0x06000000, 0x06000000 + (main_size - 0x1000000) - 1, Rom, img_.main_data.data() + 0x1000000);
 #endif
     map(0x10000000, 0x105fffff, Dev, nullptr, 0, false);
 #ifdef M2_DC_MEMORY

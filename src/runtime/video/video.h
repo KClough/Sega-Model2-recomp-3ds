@@ -12,6 +12,12 @@
 // THIRD_PARTY.md.
 #pragma once
 
+// The external-3D frontend draws the two composed tile layers themselves (the
+// Dreamcast; M2_N3DS, the New 3DS): no pixmap path, no copies.
+#if defined(M2_DC_MEMORY) || defined(M2_N3DS)
+#define M2_LAYERS_DIRECT 1
+#endif
+
 #include "runtime/video/raster.h"
 #include "runtime/video/video_profile.h"
 
@@ -114,7 +120,7 @@ public:
     bool cpu_front() const { return hud_on_; }
     uint64_t instance() const { return instance_; } // tells a new Video from an old one at the same address
     bool external_3d() const { return external_3d_; }
-#ifdef M2_DC_MEMORY
+#ifdef M2_LAYERS_DIRECT
     // The Dreamcast, external 3D: the layers as composed, not copies (1.5 MB):
     // the background is the screen, the front tile layers sys24 (W x (H + 4)).
     const std::vector<uint32_t> &background_layer() const { return screen_; }
@@ -141,6 +147,9 @@ public:
     uint64_t composed_lines(int cat) const { return composed_lines_[cat]; }
     static uint16_t rgb565(uint32_t c) { return uint16_t(((c >> 8) & 0xf800) | ((c >> 5) & 0x07e0) | ((c >> 3) & 0x001f)); }
     static uint16_t argb1555(uint32_t c) {
+#ifdef M2_N3DS // the PICA's order: RGBA5551
+        return uint16_t(c ? ((c >> 8) & 0xf800) | ((c >> 5) & 0x07c0) | ((c >> 2) & 0x003e) | 1 : 0);
+#endif
         return uint16_t((c ? 0x8000 : 0) | ((c >> 9) & 0x7c00) | ((c >> 6) & 0x03e0) | ((c >> 3) & 0x001f));
     }
     // The scrolled layer (the race's scenery): when the back layers' opaque

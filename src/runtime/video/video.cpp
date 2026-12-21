@@ -35,7 +35,7 @@ Video::Video(const uint8_t *tile_ram, const uint8_t *char_ram)
 #else
       screen_(size_t(W) * H), sys24_(size_t(W) * (H + 4)),
 #endif
-#ifndef M2_DC_MEMORY
+#ifndef M2_LAYERS_DIRECT
       // (Not on the Dreamcast: its layers are screen_ and sys24_ themselves.)
       background_gpu_(size_t(W) * H), foreground_gpu_(size_t(W) * H),
 #endif
@@ -802,7 +802,7 @@ void Video::screen_update(const std::vector<GeoPoly> &polys, int windows, const 
         return;
     }
 #endif
-#ifndef M2_DC_MEMORY
+#ifndef M2_LAYERS_DIRECT
     // (Not the Dreamcast: its PVR renderer uploads the two layers this
     // function composes below, the screen and sys24.)
     if (external_3d_ && !desktop_ && system24_gpu_compatible()) {
@@ -975,7 +975,7 @@ void Video::screen_update(const std::vector<GeoPoly> &polys, int windows, const 
         // Save the exact two System-24 layers separately, for a host that draws
         // background -> its 3D -> foreground from them (widescreen, the tests).
         // No CPU polygon pixels are produced in this mode, so raster_ms stays zero.
-#ifndef M2_DC_MEMORY
+#ifndef M2_LAYERS_DIRECT
         // (The Dreamcast reads screen_ and sys24_ themselves: no copies.)
         std::copy_n(screen_.data(), screen_.size(), background_gpu_.data());
 #endif
@@ -986,7 +986,7 @@ void Video::screen_update(const std::vector<GeoPoly> &polys, int windows, const 
         for (int layer = 3; layer >= 0; --layer) draw(sys24_, (layer << 1) | 1, 0);
         profile_.tile_draw += ticks() - before;
 #endif
-#ifndef M2_DC_MEMORY
+#ifndef M2_LAYERS_DIRECT
         if (margin_) {
             hud_on_ = hud_edges_ && raster_.find_race_hud(polys, crtc_x_ + margin_, crtc_y_);
             set_raster_hud_moves();
@@ -1185,7 +1185,7 @@ void Video::set_wide_margin(int margin) {
     margin_ = margin;
     set_raster_hud_moves();
     screen_.assign(size_t(width()) * H, 0u);
-#ifndef M2_DC_MEMORY
+#ifndef M2_LAYERS_DIRECT
     background_gpu_.assign(screen_.size(), 0u);
     foreground_gpu_.assign(screen_.size(), 0u);
 #endif

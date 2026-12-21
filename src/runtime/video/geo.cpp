@@ -719,7 +719,11 @@ void Geo::model2_3d_push(raster_state *raster, uint32_t input)
 					float left_plane = float(raster->center[i][0] - raster->viewport[0]);
 					float right_plane = float(raster->viewport[2] - raster->center[i][0]);
 					// Widescreen: a viewport spanning the screen opens out at both sides.
+#ifdef M2_N3DS // stereo: each eye sees past every viewport's sides; the renderer clips to the viewport
+					if (wide_margin_)
+#else
 					if (wide_margin_ && raster->viewport[0] <= 0 && raster->viewport[2] >= 495)
+#endif
 					{
 						left_plane += float(wide_margin_);
 						right_plane += float(wide_margin_);

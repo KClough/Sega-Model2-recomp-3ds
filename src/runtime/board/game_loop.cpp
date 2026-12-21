@@ -58,6 +58,8 @@ GameLoop::GameLoop(M2Board::Images img, bool sound_enabled) {
         else
             throw Fatal(std::string(img.game->set) + ": a Model 1 sound board needs its driver's voice pools (Game::model1_voices)");
     }
+    // The sound board keeps its own copies: give the memory back ("= {}" would keep the capacity).
+    for (auto *v : {&img.samples, &img.pcm1, &img.pcm2}) std::vector<uint8_t>().swap(*v);
     board_ = std::make_unique<M2Board>(std::move(img));
     cpu_ = std::make_unique<Cpu>(board_.get());
     ls_ = std::make_unique<Lockstep>(*cpu_);

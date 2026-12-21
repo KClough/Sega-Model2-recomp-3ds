@@ -152,8 +152,9 @@ void TgpBoard::run_sharc_to_wait() {
     throw TgpFatal("the SHARC ran 50 M instructions without waiting for input");
 }
 
-TgpBoard::TgpBoard(const std::vector<uint8_t> &tables, const std::vector<uint8_t> &copro_data)
-    : tables_(words(tables)), copro_data_(words(copro_data)) {
+TgpBoard::TgpBoard(const std::vector<uint8_t> &tables, std::vector<uint8_t> copro_data)
+    : tables_(words(tables)), copro_bytes_(std::move(copro_data)),
+      copro_data_(reinterpret_cast<const uint32_t *>(copro_bytes_.data()), copro_bytes_.size() / 4) {
     if (tables_.size() != 0x10000 || copro_data_.size() != 0x200000) throw TgpFatal("bad TGP table or copro data image");
     if (game().board == BoardType::Model2b) sharc_ = std::make_unique<SharcCopro>(*this);
     tgp_.bus = this;

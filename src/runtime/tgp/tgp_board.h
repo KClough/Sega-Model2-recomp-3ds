@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <deque>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace rt {
@@ -28,7 +29,7 @@ class SharcCopro;
 class TgpBoard : public TgpBus {
 public:
     // tables: copro_tgp_tables (0x40000 bytes); copro_data: 0x800000 bytes.
-    TgpBoard(const std::vector<uint8_t> &tables, const std::vector<uint8_t> &copro_data);
+    TgpBoard(const std::vector<uint8_t> &tables, std::vector<uint8_t> copro_data);
     ~TgpBoard();
 #ifdef M2_DC_MEMORY
     // copro_data read through pages (RomRegion::CoproData), not copied.
@@ -110,7 +111,9 @@ private:
     void push_geo(uint32_t data);
 
     Tgp tgp_;
-    std::vector<uint32_t> tables_, copro_data_;
+    std::vector<uint32_t> tables_;
+    std::vector<uint8_t> copro_bytes_;     // the image itself (8 MB), not a second copy
+    std::span<const uint32_t> copro_data_; // copro_bytes_ as little-endian words
 #ifdef M2_DC_MEMORY
     RomSource *rom_ = nullptr;
 #endif
