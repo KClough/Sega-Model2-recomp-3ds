@@ -1,0 +1,7 @@
+# Builds, emulator folders and pictures: made from, or showing, the game.
+out/
+home-*/
+*.3dsx
+*.cia
+*.ppm
+*.png
