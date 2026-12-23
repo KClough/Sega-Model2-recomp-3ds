@@ -1,7 +1,7 @@
 # Sega Rally Championship (arcade) on the New Nintendo 3DS
 
-The Model 2A game, recompiled from your own `srallyc` ROM set, with a citro3d renderer for the New 3DS. The older 3DS is
-too slow. Work in progress: there is no ready-made build, because one would contain code made from the ROMs. Please do
+The Model 2A game, recompiled from your own `srallyc` ROM set, with a citro3d renderer for the New 3DS. It hasn't been
+tested on an original 3DS. Work in progress: there is no ready-made build, because one would contain code made from the ROMs. Please do
 not share one.
 
 - Full speed on the console, at 28.8 pictures a second (the arcade drew 57.5).
