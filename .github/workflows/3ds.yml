@@ -1,0 +1,36 @@
+name: 3DS compile check
+# The New 3DS app, the shared runtime and the shader, compiled for the console.
+on:
+  push:
+    paths: ['n3ds/**', 'src/**', 'platform/vita/softfloat/**', 'cmake/softfloat_sources.cmake', 'scripts/setup.py', 'scripts/games.py', '.github/workflows/3ds.yml']
+  pull_request:
+    paths: ['n3ds/**', 'src/**', 'platform/vita/softfloat/**', 'cmake/softfloat_sources.cmake', 'scripts/setup.py', 'scripts/games.py', '.github/workflows/3ds.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  arm-compile:
+    runs-on: ubuntu-24.04
+    container: devkitpro/devkitarm:20260610
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch the pinned runtime dependencies
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os
+          import sys
+          sys.path.insert(0, "scripts")
+          import setup
+          os.makedirs(setup.EXTERN, exist_ok=True)
+          setup.fetch(*setup.SOFTFLOAT, "softfloat")
+          setup.fetch(*setup.YMFM, "ymfm")
+          PY
+      - name: Compile without ROM data
+        run: COMPILE_ONLY=1 n3ds/build.sh srallyc 3ds "$(nproc)"
+      - name: Compile the debug version
+        run: DEBUG=1 COMPILE_ONLY=1 n3ds/build.sh srallyc 3ds "$(nproc)"
+      # No ROM data, so no linking and no .3dsx: this checks compilation only,
+      # not the recompiled game, the picture or the speed.

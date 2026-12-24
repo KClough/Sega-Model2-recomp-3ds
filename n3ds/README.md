@@ -23,6 +23,9 @@ citro3d and picasso (a recent libctru: the C-stick is read through `irrst`). Bui
 `DEBUG=1 n3ds/build.sh srallyc 3ds 8` makes `n3ds/out/srallyc-3ds-debug/srallyc.3dsx`, which shows the controls and timings
 on the bottom screen and adds a graphics test to the menu. In the normal build that screen is empty during the game.
 
+`COMPILE_ONLY=1` compiles everything except the recompiled game and needs no ROM set. GitHub runs it on each push
+(`.github/workflows/3ds.yml`).
+
 ## Install
 
 Copy to the SD card:

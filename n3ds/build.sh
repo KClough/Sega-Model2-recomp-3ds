@@ -7,8 +7,10 @@ SET=$1 T=$2 J=${3:-4} B="$(cd "$(dirname "$0")" && pwd -P)"; S="$(dirname "$B")"
 G=$(cd "$S" && python3 -c "import sys;sys.path.insert(0,'scripts');import games;print(games.gen_root('$SET'))")
 # DEBUG=1: the controls, timings and graphics test on the bottom screen (its own folder, ...-debug)
 [ -z "${DEBUG:-}" ] || { TAG="${TAG:--debug}"; EXTRA="${EXTRA:-} -DM2_N3DS_DEBUG=1"; }
+# COMPILE_ONLY=1: everything but the recompiled game, no linking; needs no ROM set
+[ -z "${COMPILE_ONLY:-}" ] || TAG="${TAG:-}-compile"
 O="$B/out/$SET-$T${TAG:-}"; mkdir -p "$O/gen" "$O/obj"
-(cd "$S" && python3 - "$G" "$SET" "$O/gen" <<'P'
+[ -n "${COMPILE_ONLY:-}" ] || (cd "$S" && python3 - "$G" "$SET" "$O/gen" <<'P'
 import sys,pathlib;sys.path.insert(0,'scripts')
 import build_vita as b, games
 g,s,o=sys.argv[1:];o=pathlib.Path(o)
@@ -44,8 +46,9 @@ case "\$1" in *.c) $CC -std=gnu11 $ARCH $OPT -DSOFTFLOAT_ROUND_ODD -DINLINE_LEVE
 X
 echo "$ARCH $OPT $DEF $(cksum "$B/build.sh")" > "$O/flags.new"; cmp -s "$O/flags.new" "$O/flags" || cp "$O/flags.new" "$O/flags"
 SFS=$(sed -n 's|.*${SOFTFLOAT_DIR}/\(.*\.c\).*|'"$S"'/extern/softfloat/\1|p' "$S/cmake/softfloat_sources.cmake")
-{ echo "$SFS"; ls "$O"/gen/*/*.cpp "$S"/src/i960/*.cpp "$S"/src/trace/*.cpp "$S"/extern/ymfm/src/ymfm_{opn,adpcm,ssg}.cpp "$S"/src/games/*.cpp "$S"/src/runtime/{board,cpu,tgp,video,sound,io}/*.cpp "$S"/src/runtime/sharc/sharc_{profile,nogen}.cpp $MAINS; } | { [ "$T" = 3ds ] && grep -vF "$S/src/runtime/video/geo.cpp" || cat; } > "$O/files"
-xargs -P"$J" -n1 sh "$O/cc.sh" < "$O/files" 2>&1 | grep -E 'error|FAILED' | head -20 || true
+{ echo "$SFS"; [ -n "${COMPILE_ONLY:-}" ] || ls "$O"/gen/*/*.cpp; ls "$S"/src/i960/*.cpp "$S"/src/trace/*.cpp "$S"/extern/ymfm/src/ymfm_{opn,adpcm,ssg}.cpp "$S"/src/games/*.cpp "$S"/src/runtime/{board,cpu,tgp,video,sound,io}/*.cpp "$S"/src/runtime/sharc/sharc_{profile,nogen}.cpp $MAINS; } | { [ "$T" = 3ds ] && grep -vF "$S/src/runtime/video/geo.cpp" || cat; } > "$O/files"
+xargs -P"$J" -n1 sh "$O/cc.sh" < "$O/files" > "$O/errors" 2>&1 || { grep -E 'error|FAILED' "$O/errors" | head -20; exit 1; }
+[ -z "${COMPILE_ONLY:-}" ] || { echo "compiled $(wc -l < "$O/files") files"; exit 0; }
 if [ "$T" = 3ds ]; then
   $CXX -specs=3dsx.specs $ARCH -Wl,--gc-sections,-Map,"$O/map" "$O"/obj/*.o -L"$DEVKITPRO/libctru/lib" -lcitro3d -lctru -lm -o "$O/srally.elf"
   arm-none-eabi-size "$O/srally.elf"; 3dsxtool "$O/srally.elf" "$O/$SET.3dsx"
