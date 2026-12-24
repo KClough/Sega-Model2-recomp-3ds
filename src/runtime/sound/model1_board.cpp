@@ -24,7 +24,7 @@ SoundBoard::SoundBoard(const std::vector<uint8_t> &program, const std::vector<ui
 void SoundBoard::send(const uint8_t *bytes, size_t n) {
     constexpr uint64_t kByteTime = kIps * kByteBits / kBaud; // instructions per byte on the line
     for (size_t i = 0; i < n; ++i) {
-        const uint64_t at = std::max(line_free_, sched_.count) + kByteTime;
+        const uint64_t at = std::max(line_free_, sched_.now()) + kByteTime;
         line_free_ = at;
         const uint8_t b = bytes[i];
         sched_.at(at, [this, b] { rx_arrive(b); });
@@ -44,12 +44,12 @@ void SoundBoard::advance(double seconds) {
     const double want = seconds * double(kIps) + carry_;
     const uint64_t n = uint64_t(want);
     carry_ = want - double(n);
-    run_to(sched_.count + n);
+    run_to(sched_.now() + n);
 }
 
 void SoundBoard::run_to(uint64_t count) {
-    while (sched_.count < count) {
-        sched_.end_count = count;
+    while (sched_.now() < count) {
+        sched_.end_at(count);
         if (!sndgen::has_code(cpu_.pc)) {
             char b[96];
             std::snprintf(b, sizeof b, "sound 68000: no recompiled code at %06x", cpu_.pc);
@@ -141,7 +141,7 @@ void SoundBoard::write(uint32_t addr, uint16_t data) {
         break;
     case 0xc40001: case 0xc40003: case 0xc40005: case 0xc40007:
     case 0xc60001: case 0xc60003: case 0xc60005: case 0xc60007: {
-        render_pcm_to(sched_.count);
+        render_pcm_to(sched_.now());
         const unsigned chip = addr >= 0xc60001, offset = (addr & 7) >> 1;
         MultiPcm &pcm = chip ? pcm2_ : pcm1_;
         if (offset == 1) pcm_slot_[chip] = d;
@@ -153,10 +153,10 @@ void SoundBoard::write(uint32_t addr, uint16_t data) {
         pcm.write(offset, d);
         break;
     }
-    case 0xc50000: render_pcm_to(sched_.count); pcm1_.set_bank(data & 3); break;
-    case 0xc70000: render_pcm_to(sched_.count); pcm2_.set_bank(data & 3); break;
+    case 0xc50000: render_pcm_to(sched_.now()); pcm1_.set_bank(data & 3); break;
+    case 0xc70000: render_pcm_to(sched_.now()); pcm2_.set_bank(data & 3); break;
     case 0xd00001: case 0xd00003: case 0xd00005: case 0xd00007:
-        render_fm_to(sched_.count);
+        render_fm_to(sched_.now());
         ym_.write((addr - 0xd00001) / 2, d);
         break;
     default: break; // 0xc40012: effect DSP (not fitted)
@@ -169,13 +169,13 @@ void SoundBoard::write(uint32_t addr, uint16_t data) {
 void SoundBoard::ymfm_set_timer(uint32_t tnum, int32_t duration_in_clocks) {
     const uint64_t gen = ++timer_gen_[tnum];
     if (duration_in_clocks < 0) return;
-    const uint64_t base = in_timer_ == int(tnum) ? timer_due_clk_[tnum] : ym_clock_at(sched_.count);
+    const uint64_t base = in_timer_ == int(tnum) ? timer_due_clk_[tnum] : ym_clock_at(sched_.now());
     const uint64_t due = base + uint64_t(duration_in_clocks);
     timer_due_clk_[tnum] = due;
     const uint64_t at = (due * kIps + kYmClock - 1) / kYmClock;
     sched_.at(at, [this, tnum, gen] {
         if (timer_gen_[tnum] != gen) return; // re-armed or stopped since
-        render_fm_to(sched_.count);
+        render_fm_to(sched_.now());
         in_timer_ = int(tnum);
         m_engine->engine_timer_expired(tnum);
         in_timer_ = -1;

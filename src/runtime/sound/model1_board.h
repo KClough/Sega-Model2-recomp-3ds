@@ -53,7 +53,7 @@ public:
     std::vector<float> take_fm() override { return std::exchange(fm_out_, {}); }
     std::vector<float> take_pcm() override { return std::exchange(pcm_out_, {}); }
 
-    uint64_t instructions() const override { return sched_.count; }
+    uint64_t instructions() const override { return sched_.now(); }
     // The launcher's music and effects volumes (0..1; both 1: unchanged).
     void set_volumes(float music, float effects) override { pcm1_.set_volumes(music, effects), pcm2_.set_volumes(music, effects); }
     // Which driver channel owns the voice on MultiPCM `chip` (0, 1) at slot

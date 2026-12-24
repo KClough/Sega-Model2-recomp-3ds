@@ -319,6 +319,143 @@ void Scsp::timer_expired(int n) {
     if (n == 0) MainCheckPendingIRQ(0x40);
 }
 
+#ifdef M2_SCSP_LAZY
+// Slot s up to now, into lazy_l_ / lazy_r_: UpdateSlotPlain's arithmetic in runs in which nothing but the play address
+// changes (no loop end, no envelope step); any other sample by UpdateSlotPlain or UpdateSlot itself.
+void Scsp::sync(int s) {
+    SCSP_SLOT *const slot = m_Slots + s;
+    uint32_t at = lazy_at_[s];
+    const uint32_t end = lazy_now_;
+    lazy_at_[s] = end;
+    if (!slot->active || at == end) return;
+    int16_t ring; // (what a slot leaves for modulation: nobody reads it here)
+    if (!slot->decoded) DecodeSlot(slot);
+    const SCSP_SLOT::Decoded &d = slot->dec;
+    constexpr uint32_t kOne = 1u << SHIFT;
+    const uint32_t last = d.lpctl == 0 ? std::max(d.lsa, d.lea) : d.lea; // the next address reaching this: a loop end
+    const bool runs = d.plain && d.pcm8 && !d.sbctl && !d.sdir && d.lpctl < 2 && !slot->Backwards && last > 1 && d.sa + last < 0x80000;
+    const uint32_t limit = last << SHIFT, step = slot->step;
+    while (at < end) {
+        const uint32_t cur = slot->cur_addr;
+        uint32_t n = 0;
+        if (runs && slot->EG.state != SCSP_ATTACK && slot->EG.state == slot->eg_state && slot->eg_samples < slot->eg_next && slot->nxt_addr == cur + kOne && cur + kOne < limit) {
+            n = std::min(end - at, slot->eg_next - slot->eg_samples);
+            const uint32_t room = limit - 1 - kOne - cur; // the address can grow this much
+            if (uint64_t(n) * step > room) n = room / step;
+        }
+        if (n) {
+            const int32_t gain = slot->eg_gain, left = d.left_mix, right = d.right_mix;
+            if (gain && (left | right)) {
+                const int8_t *const from = reinterpret_cast<const int8_t *>(ram_) + d.sa;
+                int32_t *l = lazy_l_ + at, *r = lazy_r_ + at;
+                uint32_t a = cur;
+                if (left == right) {
+                    for (int32_t *const stop = l + n; l != stop; a += step) {
+                        const int8_t *const p = from + (a >> SHIFT);
+                        const int32_t p1 = p[0], sample = p1 * 256 + (((p[1] - p1) * int32_t(a & (kOne - 1))) >> (SHIFT - 8));
+                        const int32_t v = (((sample * gain) >> SHIFT) * left) >> SHIFT;
+                        *l++ += v; *r++ += v;
+                    }
+                } else
+                    for (int32_t *const stop = l + n; l != stop; a += step) {
+                        const int8_t *const p = from + (a >> SHIFT);
+                        const int32_t p1 = p[0], sample = p1 * 256 + (((p[1] - p1) * int32_t(a & (kOne - 1))) >> (SHIFT - 8));
+                        const int32_t v = (sample * gain) >> SHIFT;
+                        *l++ += (v * left) >> SHIFT; *r++ += (v * right) >> SHIFT;
+                    }
+            }
+            slot->cur_addr = cur + n * step;
+            slot->nxt_addr = slot->cur_addr + kOne;
+            slot->eg_samples += n;
+            at += n;
+            continue;
+        }
+        m_RBUFDST = &ring;
+        const int32_t sample = d.plain ? UpdateSlotPlain(slot) : UpdateSlot(slot);
+        lazy_l_[at] += (sample * d.left_mix) >> SHIFT;
+        lazy_r_[at] += (sample * d.right_mix) >> SHIFT;
+        ++at;
+        if (!slot->active) break;
+    }
+}
+
+// Every slot up to now, and the audio to `out`, as render() ends a sample.
+void Scsp::emit() {
+    const uint32_t n = lazy_now_;
+    if (!n) return;
+    latch();
+    for (int s = 0; s < 32; ++s) sync(s), lazy_at_[s] = 0;
+    const size_t to = lazy_out_->size();
+    lazy_out_->resize(to + 2 * n);
+    float *o = lazy_out_->data() + to;
+    const bool wide = DAC18B();
+    const int drop = wide ? 0 : 2, top = wide ? 131071 : 32767;
+    const float unit = wide ? 131072.0f : 32768.0f, gain = float(MVOL()) / 15.0f;
+    for (uint32_t i = 0; i < n; ++i, o += 2) {
+        o[0] = float(std::clamp(lazy_l_[i] >> drop, -top - 1, top)) / unit * gain;
+        o[1] = float(std::clamp(lazy_r_[i] >> drop, -top - 1, top)) / unit * gain;
+    }
+    std::fill_n(lazy_l_, n, 0);
+    std::fill_n(lazy_r_, n, 0);
+    m_BUFPTR = uint8_t((m_BUFPTR + 32 * n) & 63);
+    if (!m_DSP.Stopped) m_DSP.DEC -= n;
+    lazy_base_ += n;
+    lazy_now_ = 0;
+}
+
+void Scsp::run(uint64_t due, std::vector<float> &out) {
+    lazy_out_ = &out;
+    if (due <= now()) return;
+    if (!lazy()) {
+        emit();
+        const size_t to = out.size(), n = size_t(due - lazy_base_);
+        out.resize(to + 2 * n);
+        render(out.data() + to, int(n));
+        lazy_base_ = due;
+        latch_due_ = due, latch_known_ = true;
+        return;
+    }
+    while (due - lazy_base_ > kLazy) lazy_now_ = kLazy, emit();
+    lazy_now_ = uint32_t(due - lazy_base_);
+}
+
+void Scsp::finish(std::vector<float> &out) { lazy_out_ = &out; emit(); }
+
+// m_latched_MSLC_data as render() leaves it after the last sample: the state of the slot that MSLC named then.
+void Scsp::latch() {
+    if (now() > latch_due_) latch_due_ = now(), latch_slot_ = m_latched_MSLC, latch_known_ = false;
+    if (latch_known_) return;
+    sync(latch_slot_);
+    const SCSP_SLOT *slot = m_Slots + latch_slot_;
+    const uint32_t SGC = slot->EG.state & 3, CA = (slot->cur_addr >> (SHIFT + 12)) & 0xf;
+    const uint32_t EG = (0x1f - (slot->EG.volume >> (EG_SHIFT + 5))) & 0x1f;
+    m_latched_MSLC_data = uint16_t((CA << 7) | (SGC << 5) | EG);
+    latch_known_ = true;
+}
+
+// Before a register write: what it changes, up to now with the old value.
+void Scsp::before_write(uint32_t addr, uint16_t val) {
+    if (!lazy_out_) return;
+    if (addr < 0x400) {
+        const int s = int(addr / 0x20), r = int(addr & 0x1f) / 2;
+        SCSP_SLOT now_slot = m_Slots[s], *slot = &now_slot; // (the macros': the slot with its new value)
+        slot->udata.data[r] = val;
+        const uint32_t bit = 1u << s;
+        const bool odd = SSCTL(slot) != 0 || MDL(slot) != 0 || MDXSL(slot) != 0 || MDYSL(slot) != 0 || IMXL(slot) != 0 || (s < 16 && EFSDL(slot) != 0);
+        if (odd && lazy()) emit(); // render() from here on
+        else if (r == 0 && val & 0x1000) { // KEYONEX: any slot may start or stop
+            latch();
+            for (int i = 0; i < 32; ++i) sync(i);
+        } else sync(s);
+        special_ = odd ? special_ | bit : special_ & ~bit;
+    } else if (addr < 0x402) {
+        if ((m_udata.data[0] ^ val) & 0x10f) emit(); // the master volume, the DAC's width
+    } else if ((addr & ~1u) == 0x408) { // MSLC: the last sample's slot, if a read comes before the next sample
+        if (now() > latch_due_) latch_due_ = now(), latch_slot_ = m_latched_MSLC, latch_known_ = false;
+    }
+}
+#endif
+
 int Scsp::Get_AR(int base, int R) {
     int Rate = base + (R << 1);
     return m_ARTABLE[std::clamp(Rate, 0, 63)];
@@ -725,7 +862,12 @@ void Scsp::UpdateRegR(int reg) {
         m_udata.data[0x4 / 2] = v;
     } break;
     case 8:
-    case 9: m_udata.data[0x8 / 2] = m_latched_MSLC_data; break;
+    case 9:
+#ifdef M2_SCSP_LAZY
+        latch();
+#endif
+        m_udata.data[0x8 / 2] = m_latched_MSLC_data;
+        break;
     case 0x2a:
     case 0x2b: m_udata.data[0x2a / 2] = m_mcieb; break;
     case 0x2c:
@@ -735,6 +877,9 @@ void Scsp::UpdateRegR(int reg) {
 
 void Scsp::w16(uint32_t addr, uint16_t val) {
     addr &= 0xffff;
+#ifdef M2_SCSP_LAZY
+    before_write(addr, val);
+#endif
     if (addr < 0x400) {
         int slot = int(addr / 0x20);
         addr &= 0x1f;
@@ -773,6 +918,9 @@ uint16_t Scsp::r16(uint32_t addr) {
     if (addr < 0x400) {
         int slot = int(addr / 0x20);
         addr &= 0x1f;
+#ifdef M2_SCSP_LAZY
+        if (addr < 2) sync(slot); // (KEYONB falls when the slot stops)
+#endif
         v = m_Slots[slot].udata.data[addr / 2];
     } else if (addr < 0x600) {
         if (addr < 0x430) {

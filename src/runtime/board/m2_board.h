@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <cstring>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -337,6 +338,13 @@ private:
     std::unique_ptr<CommBoard> comm_board_; // link play only
     Cpu *cpu_ = nullptr;
     int frame_skip_ = 0;
+#ifdef M2_N3DS
+public:
+    // Called at the start of vblank, before the next frame's polygons are parsed and its layers composed over the last
+    // picture's: the time to draw that one, when the geometry thread has had a whole frame for it.
+    std::function<void()> before_vblank;
+private:
+#endif
     uint64_t tex_generation_ = 0; // texture RAM writes so far
     uint64_t tex_page_generation_[2 * VideoMem::kTexPages] = {}; // VideoMem::tex_page_generation
     Lockstep *ls_ = nullptr;

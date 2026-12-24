@@ -414,6 +414,9 @@ void M2Board::irq_update() {
 }
 
 void M2Board::vblank_start() {
+#ifdef M2_N3DS
+    if (before_vblank) before_vblank();
+#endif
     vblank_tick_ = ticks();
     // 60 Hz mode or an even frame: the geometrizer starts a new frame
     if ((videocontrol_ & 1) == 0 || (frame_ & 1) == 0) {

@@ -732,6 +732,7 @@ void Video::compose16(int cat, const bool uses[4], const uint8_t *extra_lines) {
             if (cat) {
                 for (int layer = 3; layer >= 0; --layer) draw(buffer, (layer << 1) | 1, 0, pens1555_);
                 ++front16_generation_;
+                for (int y = 0; y < H; ++y) front16_lines_[y] |= uint8_t(full || lines[y]);
             } else if (scrolled) {
                 for (int layer = 1; layer >= 0; --layer) draw(buffer, layer << 1, 0, pens1555_);
                 ++back16_generation_;

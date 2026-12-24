@@ -140,6 +140,7 @@ public:
     // have not changed since is not composed, and keeps its pixels.
     uint64_t background16_generation() const { return back16_generation_; }
     uint64_t foreground16_generation() const { return front16_generation_; }
+    uint8_t *foreground16_lines() { return front16_lines_; } // [384] set: composed again since the frontend cleared it
     // Since the start, per layer buffer (0 back, 1 front): composes, those
     // of every line, and the lines composed.
     uint64_t composes(int cat) const { return composes_[cat]; }
@@ -303,6 +304,7 @@ private:
     void compose16(int cat, const bool uses[4], const uint8_t *extra_lines);
     std::vector<uint8_t> regs_copy_;              // tile RAM 0x8000-0xdfff (line tables, registers, masks) as composed
     uint64_t back16_generation_ = 0, front16_generation_ = 0;
+    uint8_t front16_lines_[H] = {};
     uint16_t pens565_[8192], pens1555_[8192]; // pens_ as rgb565 and argb1555 (palette_w keeps them)
     bool back_scroll_ = false, scroll_all_dirty_ = true, scroll_allowed_ = true; // (back_scrolled, scroll_all_changed)
     int scroll_x_ = 0, scroll_y_ = 0;

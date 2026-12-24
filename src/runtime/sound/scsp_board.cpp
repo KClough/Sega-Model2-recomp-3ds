@@ -17,7 +17,9 @@ ScspBoard::ScspBoard(const std::vector<uint8_t> &program, const std::vector<uint
     : program_(program), samples_(samples), voices_(voices), music_channels_(music_channels), scsp_(*this, (cpu_.ram.assign(0x80000, 0), cpu_.ram.data())) {
     if (program_.size() < 0x80000 || samples_.size() < 0x800000)
         throw rt::Fatal("SCSP sound board images missing or short (re-run the importer)");
+#ifndef M2_SND_SCSP_MAP
     cpu_.map = kScspMap;
+#endif
     cpu_.rom = program_.data();
     cpu_.dev = this;
     // MAME reset_model2_scsp: the 68000's vector table's first 16 bytes
@@ -29,11 +31,11 @@ ScspBoard::ScspBoard(const std::vector<uint8_t> &program, const std::vector<uint
 void ScspBoard::send(const uint8_t *bytes, size_t n) {
     constexpr uint64_t kByteTime = kIps * kByteBits / kBaud; // instructions per byte on the line
     for (size_t i = 0; i < n; ++i) {
-        const uint64_t at = std::max(line_free_, sched_.count) + kByteTime;
+        const uint64_t at = std::max(line_free_, sched_.now()) + kByteTime;
         line_free_ = at;
         const uint8_t b = bytes[i];
         sched_.at(at, [this, b] {
-            render_to(sched_.count);
+            render_to(sched_.now());
             scsp_.midi_in(b);
             ++received_;
         });
@@ -46,19 +48,19 @@ void ScspBoard::advance(double seconds) {
     carry_ = want - double(n);
 #ifdef M2_SOUND_PROFILE
     SoundProfile &p = sound_profile();
-    const uint64_t t0 = p.clock ? p.clock() : 0, count0 = sched_.count;
-    run_to(sched_.count + n);
+    const uint64_t t0 = p.clock ? p.clock() : 0, count0 = sched_.now();
+    run_to(sched_.now() + n);
     ++p.frames;
-    p.m68k_instructions += sched_.count - count0;
+    p.m68k_instructions += sched_.now() - count0;
     if (p.clock) p.advance_ticks += p.clock() - t0;
 #else
-    run_to(sched_.count + n);
+    run_to(sched_.now() + n);
 #endif
 }
 
 void ScspBoard::run_to(uint64_t count) {
-    while (sched_.count < count) {
-        sched_.end_count = count;
+    while (sched_.now() < count) {
+        sched_.end_at(count);
         if (!sndgen::has_code(cpu_.pc)) {
             char b[96];
             std::snprintf(b, sizeof b, "sound 68000: no recompiled code at %06x", cpu_.pc);
@@ -67,6 +69,9 @@ void ScspBoard::run_to(uint64_t count) {
         sndgen::run(env_);
     }
     render_to(count);
+#ifdef M2_SCSP_LAZY
+    scsp_.finish(out_);
+#endif
 }
 
 void ScspBoard::render_to(uint64_t count) {
@@ -76,6 +81,11 @@ void ScspBoard::render_to(uint64_t count) {
     ++p.render_calls;
 #endif
     if (due <= done_) return;
+#ifdef M2_SCSP_LAZY
+    scsp_.run(due, out_);
+    done_ = due;
+    return;
+#endif
     const size_t at = out_.size(), n = size_t(due - done_);
 #ifdef M2_SOUND_PROFILE
     // One render in kRenderEvery timed (sound_profile.h).
@@ -103,7 +113,7 @@ uint16_t ScspBoard::read16(uint32_t addr) {
 #ifdef M2_SOUND_PROFILE
         ++sound_profile().scsp_reads;
 #endif
-        render_to(sched_.count); // MAME: m_stream->update()
+        render_to(sched_.now()); // MAME: m_stream->update()
         return scsp_.read((addr - 0x100000) >> 1);
     }
     if (addr >= 0x800000) { // samples: 0x800000 on, the banks at their reset bases (an 8 MiB set is not banked)
@@ -118,7 +128,7 @@ void ScspBoard::write16(uint32_t addr, uint16_t data, uint16_t mask) {
 #ifdef M2_SOUND_PROFILE
         ++sound_profile().scsp_writes;
 #endif
-        render_to(sched_.count);
+        render_to(sched_.now());
         scsp_.write((addr - 0x100000) >> 1, data, mask);
     }
     // 0x400000: model2snd_ctrl, sample banking for sets over 8 MiB only;
@@ -149,10 +159,10 @@ void ScspBoard::scsp_irq(int level, bool assert) {
 
 void ScspBoard::scsp_timer(int n, double seconds) {
     const uint32_t gen = ++timer_gen_[n];
-    const uint64_t at = sched_.count + std::max<uint64_t>(1, uint64_t(seconds * double(kIps) + 0.5));
+    const uint64_t at = sched_.now() + std::max<uint64_t>(1, uint64_t(seconds * double(kIps) + 0.5));
     sched_.at(at, [this, n, gen] {
         if (timer_gen_[n] != gen) return; // restarted since
-        render_to(sched_.count);
+        render_to(sched_.now());
         scsp_.timer_expired(n);
     });
 }

@@ -45,7 +45,7 @@ public:
     std::vector<float> take_fm() override { return {}; }
     std::vector<float> take_pcm() override { return std::exchange(out_, {}); }
     std::vector<uint8_t> take_replies() override { return std::exchange(replies_, {}); }
-    uint64_t instructions() const override { return sched_.count; }
+    uint64_t instructions() const override { return sched_.now(); }
     size_t bytes_received() const override { return received_; }
     // The music and effects volumes: only with the driver's voice table.
     void set_volumes(float music, float effects) override {

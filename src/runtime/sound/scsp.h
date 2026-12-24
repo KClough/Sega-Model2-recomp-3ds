@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <bit>
 #include <cstdint>
+#include <vector>
 
 namespace snd {
 
@@ -172,6 +173,14 @@ public:
     // stream's values as MAME puts them (-1..1), times the master volume
     // (MAME's output gain MVOL / 15).
     void render(float *stereo, int n);
+#ifdef M2_SCSP_LAZY
+    // The same samples with less work (the New 3DS): run() only moves the time on, to `due` samples since the
+    // start; a slot is rendered, in long runs, when a register access needs its state, and all of them at finish(),
+    // which appends the audio to `out`. The DSP rests while nothing goes to it or comes from it. With a slot that
+    // is modulated, makes noise or feeds the DSP, or volumes set: render(), sample by sample.
+    void run(uint64_t due, std::vector<float> &out);
+    void finish(std::vector<float> &out);
+#endif
 
 private:
     enum SCSP_STATE { SCSP_ATTACK, SCSP_DECAY1, SCSP_DECAY2, SCSP_RELEASE };
@@ -327,6 +336,22 @@ private:
     void DecodeSlot(SCSP_SLOT *slot);
     void ScaleGains(SCSP_SLOT *slot);
     void start_timer(int n, int reg);
+#ifdef M2_SCSP_LAZY
+    static constexpr uint32_t kLazy = 1024; // samples kept at most before they go to `out`
+    std::vector<float> *lazy_out_ = nullptr;
+    uint64_t lazy_base_ = 0;                // the first sample not in `out` yet
+    uint32_t lazy_now_ = 0;                 // samples due since then
+    uint32_t lazy_at_[32] = {};             // each slot's rendered so far
+    uint32_t special_ = 0;                  // the slots only render() can do, a bit each
+    uint64_t latch_due_ = 0; int latch_slot_ = 0; bool latch_known_ = true; // m_latched_MSLC_data: when, whose, computed
+    int32_t lazy_l_[kLazy] = {}, lazy_r_[kLazy] = {};
+    bool lazy() const { return !special_ && unity_; }
+    uint64_t now() const { return lazy_base_ + lazy_now_; }
+    void sync(int s);
+    void emit();
+    void latch();
+    void before_write(uint32_t addr, uint16_t val);
+#endif
 
     void LFO_Init();
     int32_t PLFO_Step(SCSP_LFO_t *LFO);

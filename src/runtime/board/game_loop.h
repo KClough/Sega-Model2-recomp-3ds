@@ -72,6 +72,7 @@ public:
         }
         uint64_t execute();
         snd::Board *sound() const { return sound_; }
+        const std::vector<uint8_t> &bytes() const { return bytes_; } // what the board receives in this frame
 
     private:
         friend class GameLoop;

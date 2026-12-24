@@ -57,7 +57,11 @@ struct Cpu68k {
     uint16_t sys = 0x2700;          // SR system byte: T, S, interrupt mask (flags in the variables above)
     int irq_line = 0;               // level asserted on IPL (autovectored)
 
+#ifdef M2_SND_SCSP_MAP // a build for one SCSP game: the map is known
+    static constexpr SndMap map = kScspMap;
+#else
     SndMap map = kModel1Map;
+#endif
     std::vector<uint8_t> ram = std::vector<uint8_t>(0x10000, 0); // map.ram_size bytes from map.ram_base
     const uint8_t *rom = nullptr;   // map.rom_size big-endian bytes from map.rom_base
     Devices *dev = nullptr;
