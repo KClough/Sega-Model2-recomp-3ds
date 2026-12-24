@@ -13,7 +13,7 @@
 #include <stdexcept>
 #include <vector>
 #define Geo GeoCore
-#include "../../../../src-model2/src/runtime/video/geo.h"
+#include "../../../../src/runtime/video/geo.h"
 #ifndef N3DS_GEO_CORE_TU
 #undef Geo
 #endif

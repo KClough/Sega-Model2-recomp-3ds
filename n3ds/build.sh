@@ -41,8 +41,9 @@ cat > "$O/cc.sh" <<X
 o="$O/obj/\$(echo "\$1" | sed 's|^$S/||;s|.*/out/||' | tr / _).o"
 d="\${o%.o}.d"
 [ "\$o" -nt "\$1" ] && [ "\$o" -nt "$O/flags" ] && [ -f "\$d" ] && [ -z "\$(sed 's/^[^:]*://;s/\\\\\$//' "\$d" | tr -s ' ' '\n' | sed '/^\$/d' | xargs -I{} find {} -newer "\$o" 2>&1 | head -1)" ] && exit 0
-case "\$1" in *.c) $CC -std=gnu11 $ARCH $OPT -DSOFTFLOAT_ROUND_ODD -DINLINE_LEVEL=5 -DSOFTFLOAT_FAST_DIV32TO16 -DSOFTFLOAT_FAST_DIV64TO32 $DEF $SF -I$S/extern/softfloat/source/8086-SSE $INC -c "\$1" -o "\$o";;
-*) $CXX -std=gnu++20 $ARCH $OPT $(printf %s "$DEF" | sed 's/"/\\"/g') $INC -c "\$1" -o "\$o";; esac || { echo "FAILED \$1"; exit 1; }
+rm -f "\$o" # (it must be there again after this)
+{ case "\$1" in *.c) $CC -std=gnu11 $ARCH $OPT -DSOFTFLOAT_ROUND_ODD -DINLINE_LEVEL=5 -DSOFTFLOAT_FAST_DIV32TO16 -DSOFTFLOAT_FAST_DIV64TO32 $DEF $SF -I$S/extern/softfloat/source/8086-SSE $INC -c "\$1" -o "\$o";;
+*) $CXX -std=gnu++20 $ARCH $OPT $(printf %s "$DEF" | sed 's/"/\\"/g') $INC -c "\$1" -o "\$o";; esac && [ -s "\$o" ]; } || { echo "FAILED \$1"; exit 1; }
 X
 echo "$ARCH $OPT $DEF $(cksum "$B/build.sh")" > "$O/flags.new"; cmp -s "$O/flags.new" "$O/flags" || cp "$O/flags.new" "$O/flags"
 SFS=$(sed -n 's|.*${SOFTFLOAT_DIR}/\(.*\.c\).*|'"$S"'/extern/softfloat/\1|p' "$S/cmake/softfloat_sources.cmake")
