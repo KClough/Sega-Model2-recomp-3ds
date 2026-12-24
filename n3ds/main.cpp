@@ -9,6 +9,7 @@
 #include <malloc.h>
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -20,6 +21,11 @@
 
 u32 __stacksize__ = 1 << 20;
 #define DIR "sdmc:/3ds/srally/"
+#ifdef M2_N3DS_DEBUG // DEBUG=1 build.sh: the controls, the figures and the graphics test on the bottom screen
+static constexpr bool kDebug = true;
+#else
+static constexpr bool kDebug = false;
+#endif
 // Two ordinary heaps' split is libctru's default. While the game is set up, the big ROM images and the two
 // composed tile layers (the GPU copies them) go to the linear heap; the sound board's copy of the samples goes to the
 // ordinary one (the loaded ones, in the linear heap, are freed then: both do not fit in the ordinary heap), which leaves ~10 MB linear for textures and vertices. Only the main thread runs then (linearAlloc has no lock).
@@ -32,10 +38,21 @@ void *operator new(size_t n) {
 void operator delete(void *p) noexcept { if (reinterpret_cast<uintptr_t>(p) >= OS_MAP_AREA_END) linearFree(p); else std::free(p); }
 void operator delete(void *p, size_t) noexcept { operator delete(p); }
 
-static FILE *g_log;
+static FILE *g_log; static std::string g_early; // what was said before the log was open
 static void say(const char *f, ...) {
     va_list a; va_start(a, f); char b[512]; std::vsnprintf(b, sizeof b, f, a); va_end(a);
-    std::fputs(b, stdout); if (g_log) { std::fputs(b, g_log); std::fflush(g_log); }
+    std::fputs(b, stdout); if (g_log) { std::fputs(b, g_log); std::fflush(g_log); } else g_early += b;
+}
+static void note(const char *f, ...) { // for the log; on the screen in a debug build only
+    va_list a; va_start(a, f); char b[512]; std::vsnprintf(b, sizeof b, f, a); va_end(a);
+    if (kDebug) std::fputs(b, stdout);
+    if (g_log) { std::fputs(b, g_log); std::fflush(g_log); } else g_early += b;
+}
+// play-log.txt, graphics-test.txt (the one before is kept as ...-old.txt); log.txt for a scripted run.
+static void open_log(const char *name, bool keep) {
+    const std::string path = std::string(DIR) + name + ".txt", old = std::string(DIR) + name + "-old.txt";
+    if (keep) std::remove(old.c_str()), std::rename(path.c_str(), old.c_str());
+    if ((g_log = std::fopen(path.c_str(), "w"))) std::fputs(g_early.c_str(), g_log), std::fflush(g_log);
 }
 static double ms(u64 t) { return double(t) / CPU_TICKS_PER_MSEC; }
 
@@ -151,11 +168,12 @@ static rt::Inputs controls(const Pad &pad) {
 }
 
 // The stereo's strength (pixels each side at the horizon, slider full up) and the distance that sits on the screen;
-// the smoothing (Y) and widescreen (a tap), kept in settings.txt.
+// a picture for every field, or smoothed ones for every second (Y); widescreen (a tap). Kept in settings.txt.
 struct Look {
-    float pixels = 8, plane = 4, bias = -0.5f; bool smooth = true, wide = true;
-    bool load() { FILE *f = std::fopen(DIR "settings.txt", "r"); if (!f) return false; int c, d; if (std::fscanf(f, "%d %d", &c, &d) == 2) smooth = c, wide = d; std::fclose(f); return true; }
-    void save() const { if (FILE *f = std::fopen(DIR "settings.txt", "w")) { std::fprintf(f, "%d %d\n", smooth, wide); std::fclose(f); } }
+    float pixels = 8, plane = 4, bias = -0.5f; bool smooth = false, wide = true; // smooth: half the pictures, smoothed
+    u32 options = n3ds::Renderer::Depth16 | n3ds::Renderer::FrontFirst; // (the same picture, less for the GPU to do)
+    bool load() { FILE *f = std::fopen(DIR "settings.txt", "r"); if (!f) return false; int c, d, e; const int n = std::fscanf(f, "%d %d %d", &c, &d, &e); if (n >= 2) wide = d; if (n == 3) smooth = e; std::fclose(f); return true; } // (the first: the smoothing of older builds)
+    void save() const { if (FILE *f = std::fopen(DIR "settings.txt", "w")) { std::fprintf(f, "1 %d %d\n", wide, smooth); std::fclose(f); } }
     void adjust(u32 down) { if (down & KEY_Y) smooth = !smooth; if (down & KEY_TOUCH) wide = !wide; }
 };
 
@@ -175,9 +193,9 @@ struct Cabinet {
 };
 // The menu before the game: country and difficulty. first: never shown before, so USA and Easy are picked.
 // keys: pressed instead of the buttons, for tests (u d l r a s).
-static void menu(bool first, int country = -1, int difficulty = -1, const char *keys = nullptr) {
+static bool menu(bool first, int country = -1, int difficulty = -1, const char *keys = nullptr) {
     Cabinet c; const bool ask = country < 0;
-    int pick[2] = {first ? 1 : c.rom[9], first ? 1 : c.rom[12]}, row = 2; const int count[2] = {3, 4};
+    int pick[2] = {first ? 1 : c.rom[9], first ? 1 : c.rom[12]}, row = 2; const int count[2] = {3, 4}, rows = kDebug ? 4 : 3; bool bench = false;
     if (!ask) pick[0] = country, pick[1] = difficulty;
     for (bool draw = true; aptMainLoop();) {
         if (draw) {
@@ -185,7 +203,8 @@ static void menu(bool first, int country = -1, int difficulty = -1, const char *
             std::printf("\n  SEGA RALLY CHAMPIONSHIP (arcade)\n\n\n");
             std::printf(" %c Region       < %s >\n\n", row == 0 ? '>' : ' ', Cabinet::kCountry[pick[0]]);
             std::printf(" %c Difficulty   < %s >\n\n", row == 1 ? '>' : ' ', Cabinet::kDifficulty[pick[1]]);
-            std::printf(" %c Start the game\n\n\n\n", row == 2 ? '>' : ' ');
+            std::printf(" %c Start the game\n\n", row == 2 ? '>' : ' ');
+            std::printf(kDebug ? " %c Graphics test (3 minutes)\n\n\n" : "\n", row == 3 ? '>' : ' ');
             std::printf("   Up/Down     choose a line\n   Left/Right  change it\n   A           next, start\n   START       start now\n\n\n");
             std::printf("   Japan has Japanese text;\n   USA and Export have English.\n   Easy gives more time at checkpoints.\n");
             gfxFlushBuffers(); draw = false;
@@ -193,16 +212,17 @@ static void menu(bool first, int country = -1, int difficulty = -1, const char *
         gspWaitForVBlank(); if (!ask) break;
         hidScanInput(); u32 down = hidKeysDown();
         if (keys && *keys) { const char k = *keys++; down = k == 'u' ? KEY_DUP : k == 'd' ? KEY_DDOWN : k == 'l' ? KEY_DLEFT : k == 'r' ? KEY_DRIGHT : k == 'a' ? KEY_A : KEY_START; }
-        if (down & KEY_START || (down & KEY_A && row == 2)) break;
-        if (down & KEY_UP) row = (row + 2) % 3, draw = true;
-        if (down & (KEY_DOWN | KEY_A)) row = (row + 1) % 3, draw = true;
+        if (down & KEY_START || (down & KEY_A && row >= 2)) { bench = row == 3; break; }
+        if (down & KEY_UP) row = (row + rows - 1) % rows, draw = true;
+        if (down & (KEY_DOWN | KEY_A)) row = (row + 1) % rows, draw = true;
         if (row < 2 && down & (KEY_LEFT | KEY_RIGHT)) pick[row] = (pick[row] + (down & KEY_RIGHT ? 1 : count[row] - 1)) % count[row], draw = true;
     }
     c.rom[9] = uint8_t(pick[0]); c.rom[12] = uint8_t(pick[1]); c.seal(); save_nv("eeprom.bin", c.rom);
+    return bench;
 }
 struct Press { u64 frame, hold; u32 key; int x, pedal; };
 struct Test { bool on = false, pace = false, save = false; std::vector<Press> presses; // presses: played instead of inputs.txt
-    float slider = 0; Look look; int country = -1, difficulty = -1; std::string keys; u64 flip = 0; u64 frames = 0; std::set<u64> shots; tools::Script script;
+    float slider = 0; int rate = 0; bool bench = false, names = false; Look look; /* names: the log files of a run without test.txt */ int country = -1, difficulty = -1; std::string keys; u64 flip = 0; u64 frames = 0; std::set<u64> shots; tools::Script script;
     Pad pad(u64 at) const { Pad p; for (const Press &e : presses) if (at >= e.frame && at < e.frame + e.hold) { p.held |= e.key; p.x += e.x, p.pedal += e.pedal; } return p; }
 };
 static Test load_test() {
@@ -212,6 +232,10 @@ static Test load_test() {
         if (!std::strcmp(w, "pace")) t.pace = true;
         else if (!std::strcmp(w, "save")) t.save = true; // load and save the settings and scores, as in play
         else if (!std::strcmp(w, "stereo")) { int c, d; if (std::fscanf(f, "%f %f %f %d %d", &t.slider, &t.look.pixels, &t.look.plane, &c, &d) != 5) break; t.look.smooth = c; t.look.wide = d; } // slider 0-1, pixels, plane, smooth, wide
+        else if (!std::strcmp(w, "rate")) { if (std::fscanf(f, "%d", &t.rate) != 1) break; } // 1: a picture every field, 2: every second one (else 2 with smoothing)
+        else if (!std::strcmp(w, "bench")) t.bench = true; // the graphics test
+        else if (!std::strcmp(w, "names")) t.names = true;
+        else if (!std::strcmp(w, "options")) { if (std::fscanf(f, "%lu", &n) != 1) break; t.look.options = u32(n); } // Renderer::Option
         else if (!std::strcmp(w, "menu")) { if (std::fscanf(f, "%d %d", &t.country, &t.difficulty) != 2) break; } // country 0-2, difficulty 0-3 (with save)
         else if (!std::strcmp(w, "keys")) { char k[32]; if (std::fscanf(f, "%31s", k) != 1) break; t.keys = k; } // the menu's
         else if (!std::strcmp(w, "bias")) { if (std::fscanf(f, "%f", &t.look.bias) != 1) break; } // the textures' mip level
@@ -232,7 +256,7 @@ static void shot(u64 frame) {
     u16 w, h; FILE *f; std::vector<u8> o(800 * 240 * 3); const int wide = gfxIsWide() ? 800 : 400;
     for (int eye = 0; eye < (gfxIs3D() ? 2 : 1); ++eye) {
         const u8 *fb = gfxGetFramebuffer(GFX_TOP, eye ? GFX_RIGHT : GFX_LEFT, &w, &h); GSPGPU_InvalidateDataCache(fb, 240 * wide * 3);
-        if (!(f = std::fopen((std::string(DIR "shot") + std::to_string(frame) + (eye ? "r.ppm" : ".ppm")).c_str(), "wb"))) return;
+        if (!(f = std::fopen((std::string(DIR "shot") + std::to_string(frame) + (eye ? "r.ppm" : ".ppm")).c_str(), "wb"))) { say("no picture %llu: %s\n", (unsigned long long)frame, std::strerror(errno)); return; }
         for (int y = 0; y < 240; ++y) for (int x = 0; x < wide; ++x) { const u8 *p = fb + (x * 240 + 239 - y) * 3; u8 *q = &o[size_t(y * wide + x) * 3]; q[0] = p[2]; q[1] = p[1]; q[2] = p[0]; }
         std::fprintf(f, "P6\n%d 240\n255\n", wide); std::fwrite(o.data(), 1, size_t(wide) * 240 * 3, f); std::fclose(f);
     }
@@ -246,19 +270,62 @@ static void shot_bottom(u64 frame) {
     std::fprintf(f, "P6\n320 240\n255\n"); std::fwrite(o.data(), 1, 320 * 240 * 3, f); std::fclose(f);
 }
 
+static void shot(u64 frame);
+// The graphics test. Still: scenes of the scripted race drawn over and over in each way, with the GPU's time and how many
+// bytes of the picture differ from the first way's. Moving: the race goes on, and each picture is drawn in the next way.
+struct Way { const char *name; bool smooth; u32 options; };
+using R = n3ds::Renderer;
+static constexpr u32 kUsual = R::Depth16 | R::FrontFirst;
+static constexpr Way kStill[] = {{"usual", false, kUsual}, {"slow textures", false, kUsual | R::SlowTextures}, {"even mips", false, kUsual | R::EvenMips}, {"tiny textures", false, kUsual | R::TinyTextures},
+    {"smooth", true, kUsual}, {"smooth even mips", true, kUsual | R::EvenMips}, {"smooth tiny", true, kUsual | R::TinyTextures}};
+static constexpr Way kMoving[] = {{"usual", false, kUsual}, {"slow textures", false, kUsual | R::SlowTextures}, {"even mips", false, kUsual | R::EvenMips}, {"slow even mips", false, kUsual | R::SlowTextures | R::EvenMips}, {"tiny textures", false, kUsual | R::TinyTextures}};
+static constexpr u64 kStillFrames[] = {1100, 1450, 2210, 2610, 4210, 4810}; // (the title, a menu, the race)
+static struct { double sum = 0, top = 0; unsigned n = 0; } g_moving[std::size(kMoving)];
+static void bench_scene(n3ds::Renderer &renderer, rt::Video &video, rt::Geo &geo, const Look &look, u64 frame) {
+    constexpr size_t kEye = 240 * 400 * 3; static std::vector<u8> first(kEye * 2);
+    gfxSetDoubleBuffering(GFX_TOP, false); geo.show();
+    for (const Way &w : kStill) {
+        double sum = 0, top = 0; constexpr int kTimes = 10;
+        for (int i = 0; i < (&w == kStill || w.smooth ? 30 : 2); ++i) renderer.draw(video, geo, {8, look.plane, w.smooth, true, false, look.bias, w.options}); // (its textures get their places)
+        for (int i = 0; i < kTimes + 2; ++i) {
+            renderer.draw(video, geo, {8, look.plane, w.smooth, true, false, look.bias, w.options});
+            const double t = double(C3D_GetDrawingTime()); if (i >= 2) sum += t, top = std::max(top, t); // (the picture before)
+        }
+        for (int i = 0; i < 4; ++i) gspWaitForVBlank();
+        unsigned differ = 0, most = 0;
+        for (int eye = 0; eye < 2; ++eye) {
+            u16 a, b; const u8 *fb = gfxGetFramebuffer(GFX_TOP, eye ? GFX_RIGHT : GFX_LEFT, &a, &b); u8 *o = first.data() + (eye ? kEye : 0);
+            GSPGPU_InvalidateDataCache(fb, kEye);
+            if (&w == kStill) std::memcpy(o, fb, kEye);
+            else for (size_t i = 0; i < kEye; ++i) if (const unsigned d = unsigned(std::abs(int(fb[i]) - int(o[i])))) ++differ, most = std::max(most, d);
+        }
+        say("STILL %llu %-22s %6.2f max %6.2f  differ %u most %u\n", (unsigned long long)frame, w.name, sum / kTimes, top, differ, most);
+        if (&w == kStill || (&w == kStill + 1 && differ)) shot(frame * 10 + u64(&w - kStill));
+    }
+    gfxSetDoubleBuffering(GFX_TOP, true);
+}
+
+static void bench_run(Test &t) { // two coins, START through the menus, the accelerator held
+    t.frames = 4900; t.slider = 1;
+    t.presses = {{1300, 10, KEY_SELECT, 0, 0}, {1340, 10, KEY_SELECT, 0, 0}, {1450, 10, KEY_START, 0, 0}, {1700, 10, KEY_START, 0, 0}, {1900, 10, KEY_START, 0, 0},
+                 {2100, 10, KEY_START, 0, 0}, {2300, 10, KEY_START, 0, 0}, {1450, 4550, KEY_R, 0, 0}};
+}
 static void play() {
     Test test = load_test();
+    if (test.bench) bench_run(test);
+    if (test.on && !test.names) open_log("log", false);
     Look look = test.look; const bool known = test.on || look.load();
-    if (!test.on) menu(!known);
+    if (!test.on && menu(!known)) { test.on = test.bench = true; bench_run(test); }
     else if (!test.keys.empty()) { menu(!look.load(), -1, -1, test.keys.c_str()); shot_bottom(0); }
     else if (test.country >= 0) { menu(false, std::min(test.country, 2), std::min(std::max(test.difficulty, 0), 3)); shot_bottom(0); }
+    if (!g_log) open_log(test.bench ? "graphics-test" : "play-log", true);
     consoleClear(); say("loading the game...\n");
     rt::M2Board::Images img = load_images();
     g_linear = Layers; rt::GameLoop game(std::move(img), true); g_linear = None;
     rt::M2Board &board = game.board(); rt::Video &video = board.video();
-    video.set_external_3d(true); video.set_scroll_layer(false); game.set_frame_skip(1);
+    video.set_external_3d(true); video.set_scroll_layer(false);
     if (!test.on || test.save) { load_nv("eeprom.bin", board.io().eeprom); load_nv("backup_ram.bin", board.backup_ram()); }
-    auto memory = [](const char *when) { struct mallinfo m = mallinfo(); say("%s: heap %u KB used (%u KB taken), linear %u KB free, video %u KB free\n", when, unsigned(m.uordblks) / 1024, unsigned(m.arena) / 1024, unsigned(linearSpaceFree() / 1024), unsigned(vramSpaceFree() / 1024)); };
+    auto memory = [](const char *when) { struct mallinfo m = mallinfo(); note("%s: heap %u KB used (%u KB taken), linear %u KB free, video %u KB free\n", when, unsigned(m.uordblks) / 1024, unsigned(m.arena) / 1024, unsigned(linearSpaceFree() / 1024), unsigned(vramSpaceFree() / 1024)); };
     memory("game ready");
     if (!test.shots.empty()) gfxSetDoubleBuffering(GFX_TOP, false); // (shot reads the picture just drawn)
     n3ds::Renderer renderer; Sound sound; sound.open();
@@ -267,32 +334,47 @@ static void play() {
     if (!linear) throw std::runtime_error("the tile layers are not in linear memory");
     memory("all ready");
     consoleClear();
-    std::printf("SEGA RALLY CHAMPIONSHIP (arcade)\n\nCircle Pad  steer\nR or A  accelerate     L  brake\nUp/Down or ZR/ZL  shift   B  handbrake\nX  view\nSELECT  coin (2 a game)   START  start\nC-stick up/down  gas, brake by degrees\n3D slider  depth\nY  smoothing   tap here  widescreen\nL+R+START+SELECT  save and quit\n");
+    if (kDebug) std::printf("SEGA RALLY CHAMPIONSHIP (arcade)\n\nCircle Pad  steer\nR or A  accelerate     L  brake\nUp/Down or ZR/ZL  shift   B  handbrake\nX  view\nSELECT  coin (2 a game)   START  start\nC-stick up/down  gas, brake by degrees\n3D slider  depth   tap here  widescreen\nY  57 pictures/s, or 29 smoothed\nL+R+START+SELECT  save and quit\n");
     int margin = 0;
     std::string history; // play: the figures every ten seconds, written on leaving (no SD card writes in a race)
 
     const u64 period = u64(double(SYSCLOCK_ARM11) / rt::GameLoop::kFrameHz + 0.5);
-    u64 next = svcGetSystemTick(), mark = next, t_game = 0, t_draw = 0, t_gpu = 0, worst = 0; unsigned fields = 0, pictures = 0, late = 0; u64 count = 0;
+    u64 next = svcGetSystemTick(), mark = next, t_game = 0, t_draw = 0, t_gpu = 0, worst = 0, worst_field = 0, worst_gpu = 0; unsigned fields = 0, pictures = 0, late = 0, over = 0; u64 count = 0;
+    int rate = 1; bool composed = false; // composed: the last vblank left a picture to draw
+    size_t bench_at = 0; int moving = -1; float pixels = 0; u64 drawing = 0, build_ticks = 0, geo_wait = 0, gpu_wait = 0; unsigned built = 0; std::string slow;
+    board.before_vblank = [&] { // the picture whose layers were composed and polygons parsed at the last vblank
+        if (!std::exchange(composed, rate == 1 || !(board.frame() & 1))) return; // (as this vblank will do)
+        if (test.bench && bench_at < std::size(kStillFrames) && board.frame() >= kStillFrames[bench_at]) { ++bench_at; bench_scene(renderer, video, geo, look, board.frame()); moving = -1; }
+        u32 options = look.options; const int before = moving;
+        if (test.bench && board.frame() >= 2000) options = kMoving[moving = int(board.frame() % std::size(kMoving))].options;
+        const u64 from = svcGetSystemTick();
+        geo.show(); renderer.draw(video, geo, {pixels, look.plane, look.smooth, look.wide, true, look.bias, options}); ++pictures;
+        const u64 gpu = u64(double(C3D_GetDrawingTime()) * CPU_TICKS_PER_MSEC); t_gpu += gpu; worst_gpu = std::max(worst_gpu, gpu);
+        if (before >= 0) { auto &m = g_moving[before]; const double t = double(C3D_GetDrawingTime()); m.sum += t; m.top = std::max(m.top, t); ++m.n; } // (the picture before)
+        if (test.shots.count(count)) shot(count);
+        drawing = svcGetSystemTick() - from; t_draw += drawing;
+    };
     while (aptMainLoop()) {
         hidScanInput(); const u32 held = hidKeysHeld(), quit = KEY_L | KEY_R | KEY_START | KEY_SELECT;
         if ((held & quit) == quit || (test.on && count >= test.frames)) break;
         if (!test.on) look.adjust(hidKeysDown());
         if (test.flip) test.slider = float(count / test.flip & 1), look.smooth = count / test.flip & 2;
-        const float slider = test.on ? test.slider : osGet3DSliderState(), pixels = slider < 0.04f ? 0.0f : look.pixels * slider;
+        rate = test.on && test.rate ? test.rate : look.smooth ? 2 : 1; game.set_frame_skip(rate - 1);
+        const float slider = test.on ? test.slider : osGet3DSliderState(); pixels = slider < 0.04f ? 0.0f : look.pixels * slider;
         // The shifted eyes see past the picture's sides: the geometrizer keeps that much more there (board pixels).
         // (Near points move the other way, further: allow for a distance of 0.9.)
         const int sides = pixels > 0.0f ? std::min(int(std::ceil(pixels * std::max(1.0f, look.plane / 0.9f - 1.0f) * 496.0f / 320.0f)) + 1, 96) : 0;
         if (const int m = sides + (look.wide ? n3ds::Renderer::kWideMargin : 0); m != margin) geo.set_wide_margin(margin = m);
-        const u64 begin = svcGetSystemTick();
+        const u64 begin = svcGetSystemTick(); drawing = 0;
         auto packet = game.run_frame_sound_packet(!test.on ? controls(read_pad()) : test.presses.empty() ? test.script.at(board.frame()) : controls(test.pad(count)));
-        u64 t = svcGetSystemTick(); t_game += t - begin; worst = std::max(worst, t - begin);
+        u64 t = svcGetSystemTick() - begin; worst_field = std::max(worst_field, t); over += t > period;
+        if (t > period && slow.size() < 60000) { // which fields did not fit, and why
+            char w[120]; std::snprintf(w, sizeof w, "SLOW %llu field %.1f draw %.1f built %u (%.1f) wait %.1f frame wait %.1f\n", (unsigned long long)count, ms(t), ms(drawing), renderer.stats.built - built, ms(renderer.stats.build_ticks - build_ticks), ms(geo.wait_ticks - geo_wait), ms(renderer.stats.wait_ticks - gpu_wait)); slow += w;
+        }
+        built = renderer.stats.built, build_ticks = renderer.stats.build_ticks, geo_wait = geo.wait_ticks, gpu_wait = renderer.stats.wait_ticks;
+        t -= drawing; t_game += t; worst = std::max(worst, t);
         sound.run(std::move(packet)); ++count; ++fields;
         const bool paced = !test.on || test.pace;
-        if (!(board.frame() & 1)) { // the picture whose layers were composed and polygons parsed a frame ago
-            geo.show(); t = svcGetSystemTick(); renderer.draw(video, geo, {pixels, look.plane, look.smooth, look.wide, look.bias}); t_draw += svcGetSystemTick() - t; ++pictures;
-            t_gpu += u64(double(C3D_GetDrawingTime()) * CPU_TICKS_PER_MSEC);
-            if (test.shots.count(count)) shot(count);
-        }
         if (paced) {
             next += period; const s64 ahead = s64(next - svcGetSystemTick());
             if (ahead > 0) svcSleepThread(s64(double(ahead) * 1e9 / SYSCLOCK_ARM11));
@@ -303,33 +385,36 @@ static void play() {
             const u64 now = svcGetSystemTick(); const double n = fields, span = ms(now - mark), p = std::max(pictures, 1u);
             const auto &s = renderer.stats;
             char line[600];
-            std::snprintf(line, sizeof line, "speed %5.1f%%   pictures/s %4.1f  \ngame %5.2f max %5.2f draw %5.2f  \ngeometry %5.2f wait %5.2f  \nsound %5.2f wait %5.2f gpu %5.2f  \npolygons %4u batches %3u  \ntextures %3u %4u KB evicted %u drop %u  \nlate %u sound gaps %u ahead %u  \npeak %.3f  \nstereo %.1f of %.1f px, screen at %.1f  \nsmoothing %s widescreen %s \n",
+            std::snprintf(line, sizeof line, "speed %5.1f%%   pictures/s %4.1f  \ngame %5.2f max %5.2f draw %5.2f  \ngeometry %5.2f wait %5.2f  \nsound %5.2f wait %5.2f gpu %5.2f max %5.2f  \nfield max %5.2f over %u  \npolygons %4u batches %3u  \ntextures %3u %4u KB fast %4u evicted %u drop %u  \nlate %u sound gaps %u ahead %u  \npeak %.3f  \nstereo %.1f of %.1f px, screen at %.1f (under text %.1f race %d)  \nsmoothing %s widescreen %s \n",
                 n / span * 1000.0 / rt::GameLoop::kFrameHz * 100.0, pictures / span * 1000.0, ms(t_game) / n, ms(worst), ms(t_draw) / p,
-                ms(geo.take_busy()) / n, ms(geo.wait_ticks) / n, ms(sound.take_busy()) / n, ms(sound.wait_ticks) / n, ms(t_gpu) / p, s.polys, s.batches, s.textures, s.texture_kb, s.evicted, s.dropped, late, sound.gaps, sound.dropped, double(sound.peak), double(pixels), double(look.pixels), double(look.plane), look.smooth ? "on" : "off", look.wide ? "on" : "off");
-            std::printf("\x1b[14;1H%s", line);
+                ms(geo.take_busy()) / n, ms(geo.wait_ticks) / n, ms(sound.take_busy()) / n, ms(sound.wait_ticks) / n, ms(t_gpu) / p, ms(worst_gpu), ms(worst_field), over, s.polys, s.batches, s.textures, s.texture_kb, s.fast_kb, s.evicted, s.dropped, late, sound.gaps, sound.dropped, double(sound.peak), double(pixels), double(look.pixels), double(renderer.stats.plane), double(renderer.stats.under_text), int(renderer.stats.race), look.smooth ? "on" : "off", look.wide ? "on" : "off");
+            if (kDebug) std::printf("\x1b[13;1H%s", line);
             std::string flat; for (char *c = line; *c; ++c) if (*c == '\n') flat += "| "; else if (*c != ' ' || flat.empty() || flat.back() != ' ') flat += *c;
+            if (test.bench) for (size_t i = 0; i < std::size(kMoving); ++i) {
+                auto &m = g_moving[i]; if (m.n) say("MOVING %llu %-26s %6.2f max %6.2f of %u\n", (unsigned long long)count, kMoving[i].name, m.sum / m.n, m.top, m.n); m = {};
+            }
             if (test.on) {
                 uint32_t h = 2166136261u; for (uint32_t a = 0x500000; a < 0x520000; a += 4) h = (h ^ board.read_dword(a)) * 16777619u;
                 if (g_log) { std::fprintf(g_log, "%5llu %08x loud %.2f built %u full %u/%u order %.2f %s\n", (unsigned long long)count, unsigned(h), sound.loud, s.built, unsigned(geo.full), unsigned(geo.parses), ms(geo.order_ticks) / n, flat.c_str()); std::fflush(g_log); }
             } else if (history.size() < 400000) history += std::to_string(count) + " " + flat + "\n";
-            renderer.stats.built = 0; sound.loud = 0; geo.parses = geo.full = geo.count_reads = geo.count_wait = geo.order_ticks = 0;
+            built = 0; geo_wait = 0; renderer.stats.built = 0; sound.loud = 0; geo.parses = geo.full = geo.count_reads = geo.count_wait = geo.order_ticks = 0;
             geo.wait_ticks = sound.wait_ticks = 0; sound.peak = 0;
-            t_game = t_draw = t_gpu = worst = 0; fields = pictures = 0; mark = svcGetSystemTick();
+            t_game = t_draw = t_gpu = worst = worst_field = worst_gpu = 0; over = 0; fields = pictures = 0; mark = svcGetSystemTick();
         }
     }
     sound.close();
-    if (g_log) std::fputs(history.c_str(), g_log);
+    if (g_log) std::fputs(history.c_str(), g_log), std::fputs(slow.c_str(), g_log);
     if (!test.on || test.save) { save_nv("eeprom.bin", board.io().eeprom); save_nv("backup_ram.bin", board.backup_ram()); look.save(); }
     C3D_FrameBegin(0); C3D_FrameEnd(0);
-    say(test.on ? "DONE\n" : "saved\n");
+    note(test.on ? "DONE\n" : "saved\n");
+    if (test.bench) { std::printf("\nThe results are in graphics-test.txt.\nSTART: leave\n"); for (int i = 0; aptMainLoop() && i < 60 * 60; ++i) { hidScanInput(); if (hidKeysDown() & KEY_START) break; gspWaitForVBlank(); } }
 }
 
 int main() {
     gfxInitDefault(); consoleInit(GFX_BOTTOM, nullptr); irrstInit(); osSetSpeedupEnable(true);
-    g_log = std::fopen(DIR "log.txt", "w");
-    bool n3 = false; APT_CheckNew3DS(&n3); say("Sega Rally Championship (arcade)\nnew3ds %d\n", n3);
+    bool n3 = false; APT_CheckNew3DS(&n3); note("Sega Rally Championship (arcade)\nnew3ds %d\n", n3);
     bool failed = false;
-    try { play(); } catch (const std::exception &e) { say("STOPPED: %s\n", e.what()); failed = true; }
+    try { play(); } catch (const std::exception &e) { if (!g_log) open_log("play-log", true); say("STOPPED: %s\n", e.what()); failed = true; }
     if (failed) while (aptMainLoop()) { hidScanInput(); if (hidKeysDown() & KEY_START) break; gspWaitForVBlank(); }
     if (g_log) std::fclose(g_log);
     C3D_Fini(); irrstExit(); gfxExit();

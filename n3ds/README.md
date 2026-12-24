@@ -4,8 +4,8 @@ The Model 2A game, recompiled from your own `srallyc` ROM set, with a citro3d re
 tested on an original 3DS. Work in progress: there is no ready-made build, because one would contain code made from the ROMs. Please do
 not share one.
 
-- Full speed on the console, at 28.8 pictures a second (the arcade drew 57.5).
-- Stereo 3D on the slider, edge smoothing, and widescreen in races.
+- About 57.5 pictures a second on the console in stereo 3D, as in the arcade, with short dips. No frames are skipped.
+- Stereo 3D on the slider, and widescreen in races. Edge smoothing is optional: it halves the pictures a second.
 - Region (Japan, USA, Export) and difficulty chosen in a menu before the game loads.
 - Settings and high scores are saved.
 
@@ -19,6 +19,9 @@ citro3d and picasso (a recent libctru: the C-stick is read through `irrst`). Bui
 3. Recompile the game: `python3 scripts/recompile.py --set srallyc --fast_inaccuracy --recomp-only`. With clang, set
    `CXXFLAGS=-Wno-non-pod-varargs`.
 4. Build the app: `n3ds/build.sh srallyc 3ds 8` (8 = parallel jobs). It makes `n3ds/out/srallyc-3ds/srallyc.3dsx`.
+
+`DEBUG=1 n3ds/build.sh srallyc 3ds 8` makes `n3ds/out/srallyc-3ds-debug/srallyc.3dsx`, which shows the controls and timings
+on the bottom screen and adds a graphics test to the menu. In the normal build that screen is empty during the game.
 
 ## Install
 
@@ -46,11 +49,11 @@ Homebrew Launcher.
 | SELECT | coin (two a game) |
 | START | start |
 | 3D slider | depth; all the way down for 2D |
-| Y | smoothing on/off |
+| Y | 57.5 pictures a second, or 28.8 smoothed |
 | tap the bottom screen | widescreen on/off |
 | L + R + START + SELECT | save and quit |
 
-Quit that way: the settings, the scores and `log.txt` (timings) are written only then.
+Quit that way: the settings, the scores and `play-log.txt` (timings) are written only then.
 
 ## How it works
 
@@ -60,30 +63,30 @@ Quit that way: the settings, the scores and `log.txt` (timings) are written only
 - Smoothing draws twice the height and lets the display transfer average it. With the slider down the screen's 800-pixel
   mode is used.
 - Widescreen: the geometrizer keeps more scene at each side; the times, position and speed move to the edges. Menus stay 4:3.
-- `overrides/runtime/video/geo.*`: the geometrizer on its own thread, in full for every second field only.
+- `overrides/runtime/video/geo.*`: the geometrizer on its own thread, in full only for the fields that are drawn.
+- Textures are drawn from a copy in video memory: the GPU's time in races fell from 14.7 to 9.5 ms a picture.
+- `snd_countdown.py` and `M2_SCSP_LAZY`, `M2_SND_*`: a cheaper sound board with the same output, bit for bit.
+- Outside races, a car close to text on the screen moves back to the screen's depth (`settle_plane`).
 - The menu writes the cabinet's own settings (byte 9 of the EEPROM the country, byte 12 the difficulty, bytes 0-1 the
   inverted CRC-16/CCITT of bytes 2-35). Easy gives 30 seconds instead of 20 at the first checkpoint.
 - Shared code: `M2_N3DS` selects the few differences in `src/`. The boards no longer hold large ROM images twice.
 
 ## Measured on a New 3DS
 
-Milliseconds, 2-second averages in scenes with 3D, played by hand on 19 December 2026:
+Milliseconds, 2-second averages in a race played by hand, stereo and widescreen, no smoothing, 24 December 2026:
 
 | | average | highest | budget |
 |---|---|---|---|
-| game, main core, a field | 8.1 | 12.3 | 17.4, shared with drawing |
-| draw lists, main core, a picture | 3.5 | 5.5 | |
-| geometry and sound, core 2, a field | 12.7 | 14.8 | 17.4 |
-| GPU, a picture: stereo, smoothing, widescreen | 18.9 | 28.3 | 34.8 |
-| GPU, a picture: stereo, widescreen | 13.3 | 18.8 | 34.8 |
-
-The first three rows are from the first 2D build. Speed was 100 %, with dips to about 90 % where scenes load. 57.5 pictures
-a second do not fit: core 2 would need about 19 ms a field.
+| pictures a second | 57.5 | lowest 52.0 | |
+| game, main core | 10.5 | 13.6 | 17.4, shared with drawing |
+| draw lists, main core | 3.7 | 7.4 | |
+| geometry and sound, core 2 | 11.2 | 15.2 | 17.4 |
+| GPU | 10.5 | 14.4 | 17.4 |
 
 ## Not checked yet
 
-- The region and difficulty menu, the C-stick pedals and the full-size textures: emulator only so far.
-- GPU times without stereo but with smoothing and the 800-pixel mode.
+- The C-stick pedals: emulator only so far.
+- Smoothing at the full rate: held-still scenes took 11 to 16 ms of the GPU, races were not tried.
 - Objects the arcade drops outside its 4:3 view may appear late at the far sides in widescreen.
 - Other games of this repository: the app is written for Sega Rally only.
 

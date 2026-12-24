@@ -5,6 +5,8 @@
 set -euo pipefail
 SET=$1 T=$2 J=${3:-4} B="$(cd "$(dirname "$0")" && pwd -P)"; S="$(dirname "$B")"
 G=$(cd "$S" && python3 -c "import sys;sys.path.insert(0,'scripts');import games;print(games.gen_root('$SET'))")
+# DEBUG=1: the controls, timings and graphics test on the bottom screen (its own folder, ...-debug)
+[ -z "${DEBUG:-}" ] || { TAG="${TAG:--debug}"; EXTRA="${EXTRA:-} -DM2_N3DS_DEBUG=1"; }
 O="$B/out/$SET-$T${TAG:-}"; mkdir -p "$O/gen" "$O/obj"
 (cd "$S" && python3 - "$G" "$SET" "$O/gen" <<'P'
 import sys,pathlib;sys.path.insert(0,'scripts')
@@ -16,11 +18,12 @@ with tempfile.TemporaryDirectory() as t:
     for sub in (s,s+'_tgp',s+'_snd',s+'_dsp'):
         shutil.copytree(pathlib.Path(g)/sub,t/sub)
     b.direct_ram(t/s,games.SETS[s]["wram_bus"])
+    sys.path.insert(0,'n3ds'); import snd_countdown; snd_countdown.rewrite(t/(s+'_snd')/'snd_gen.cpp')
     for sub in (s,s+'_tgp',s+'_snd',s+'_dsp'): b.sync(t/sub,o/sub)
 P
 )
-if [ "$T" = 3ds ]; then MAINS="$B/main.cpp $B/renderer.cpp $B/overrides/runtime/video/geo.cpp"; else MAINS="$B/tools/probe.cpp"; fi
-DEF="-DSOFTFLOAT_FAST_INT64 -DLITTLEENDIAN=1 -DM2_ROMSET=\"$SET\" -DM2_DC_SPEED=1 -DM2_N3DS=1 -DM2_SPIN_SKIP=1 ${EXTRA:-}"
+if [ "$T" = 3ds ]; then MAINS="$B/main.cpp $B/renderer.cpp $B/overrides/runtime/video/geo.cpp"; else MAINS="${MAIN:-$B/tools/probe.cpp}"; fi
+DEF="-DSOFTFLOAT_FAST_INT64 -DLITTLEENDIAN=1 -DM2_ROMSET=\"$SET\" -DM2_DC_SPEED=1 -DM2_N3DS=1 -DM2_SCSP_LAZY=1 -DM2_SND_COUNTDOWN=1 -DM2_SND_SCSP_MAP=1 -DM2_SPIN_SKIP=1 ${EXTRA:-}"
 INC="-I$S/src -I$S -I$O/gen -I$S/extern/softfloat/source/include -isystem $S/extern/ymfm/src"
 if [ "$T" = 3ds ]; then
   export DEVKITPRO="${DEVKITPRO:-/opt/devkitpro}"; export DEVKITARM="$DEVKITPRO/devkitARM"; export PATH="$DEVKITARM/bin:$DEVKITPRO/tools/bin:$PATH"
@@ -28,6 +31,8 @@ if [ "$T" = 3ds ]; then
   CC=arm-none-eabi-gcc CXX=arm-none-eabi-g++; INC="-I$B/overrides -I$B -I$O/gen $INC -I$S/platform/vita -I$DEVKITPRO/libctru/include"
   picasso -o "$O/model2.shbin" "$B/model2.v.pica"; (cd "$O" && bin2s -H gen/model2_shbin.h model2.shbin > gen/model2_shbin.s && arm-none-eabi-gcc -march=armv6k -mfloat-abi=hard -c gen/model2_shbin.s -o obj/model2_shbin.o); SF="-I$S/platform/vita/softfloat"
 else ARCH="-DTHREAD_LOCAL= -Wno-non-pod-varargs"; CC=clang CXX=clang++; SF="-I$S/platform/vita/softfloat"; fi
+# CHECK=1: stop at a null or misaligned access, which an emulator lets through and the console does not
+[ -z "${CHECK:-}" ] || ARCH="$ARCH -fsanitize=null,alignment -fsanitize-undefined-trap-on-error"
 OPT="${OPT:--O2} -fno-fast-math -ffp-contract=off -fno-math-errno -w -MMD"
 cat > "$O/cc.sh" <<X
 #!/bin/sh
