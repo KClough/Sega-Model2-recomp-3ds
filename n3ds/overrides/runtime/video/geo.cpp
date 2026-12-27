@@ -21,7 +21,7 @@ struct Geo::Thread {
     n3ds::Worker worker; // (last: closed first)
 };
 Geo::Geo(std::vector<uint8_t> polygons, std::vector<uint8_t> textures, uint32_t *buffer)
-    : live_(buffer), buffer_(new uint32_t[kBufferWords]), core_(std::move(polygons), std::move(textures), buffer_.get()),
+    : live_(buffer), core_(std::move(polygons), std::move(textures), buffer),
       thread_(std::make_unique<Thread>()) {
     for (Job &j : jobs_) j.buffer.reset(new uint32_t[kBufferWords]);
     thread_->worker.open([](void *p) { static_cast<Geo *>(p)->run_job(); }, this, n3ds::kGeometryPriority);
@@ -35,7 +35,7 @@ void Geo::run_job() {
     Job &j = jobs_[run_];
     run_ ^= 1;
     try {
-        std::memcpy(buffer_.get(), j.buffer.get(), kBufferWords * 4);
+        core_.set_buffer(j.buffer.get());
         core_.zclip_w(j.zclip);
         core_.skip_objects = j.skip;
         core_.parse(j.start);

@@ -2,6 +2,7 @@
 #include "model2_shbin.h"
 #include <algorithm>
 #include <bit>
+#include <climits>
 #include <cmath>
 #include <cstring>
 
@@ -106,7 +107,7 @@ Renderer::Renderer() {
     shader_ = DVLB_ParseFile((u32 *)model2_shbin, model2_shbin_size);
     shaderProgramInit(&program_);
     shaderProgramSetVsh(&program_, &shader_->DVLE[0]);
-    eye_ = shaderInstanceGetUniformLocation(program_.vertexShader, "eye");
+    eye_ = shaderInstanceGetUniformLocation(program_.vertexShader, "eye"); side_ = shaderInstanceGetUniformLocation(program_.vertexShader, "side");
     AttrInfo_Init(&attributes_);
     AttrInfo_AddLoader(&attributes_, 0, GPU_FLOAT, 4);
     AttrInfo_AddLoader(&attributes_, 1, GPU_FLOAT, 2);
@@ -442,12 +443,29 @@ void Renderer::polygons(rt::Video &video, rt::Geo &geo) {
     const int rx = video.render_x(), ry = video.render_y(), windows = geo.windows();
     Vertex *const out = vertices_[slot_];
     u32 at = vertex_count_, indices = 0;
-    for (size_t i = 0; i < polys.size(); ++i) {
+    const u16 *const palette = reinterpret_cast<const u16 *>(mem.palram) + 0x1000;
+    struct { u32 key, colour; } shades[256]; for (auto &s : shades) s.key = ~0u; // (few colours, lots of polygons)
+    int centre_x = INT_MIN, centre_y = 0; float cx = 0, cy = 0, us = 0, vs = 0; u32 alpha = 255; bool coloured = false;
+    // Distances are compared as integers: the same order for positive floats, and this CPU is slow to branch on the others.
+    struct Known { const rt::GeoPoly *p; Texture *texture; int batch; } known[256] = {}; // where polygons with a state seen before went
+    const auto same_state = [](const rt::GeoPoly &a, const rt::GeoPoly &b, bool light) {
+        return !((a.texheader[0] ^ b.texheader[0]) | (a.texheader[1] ^ b.texheader[1]) | (a.texheader[2] ^ b.texheader[2]) | (a.texheader[3] ^ b.texheader[3]) | (a.window ^ b.window) |
+                 (a.viewport[0] ^ b.viewport[0]) | (a.viewport[1] ^ b.viewport[1]) | (a.viewport[2] ^ b.viewport[2]) | (a.viewport[3] ^ b.viewport[3]) | (light ? a.luma ^ b.luma : 0));
+    };
+    constexpr s32 kFar = std::bit_cast<s32>(1e9f); s32 text = std::bit_cast<s32>(behind_text_), highest = 0, lowest = std::bit_cast<s32>(2.0f);
+    struct { s32 lo = std::bit_cast<s32>(1e9f), hi = 0; } reach[256];
+    for (size_t i = 0, count = polys.size(); i < count; ++i) {
         const rt::GeoPoly &p = polys[i];
+        __builtin_prefetch(reinterpret_cast<const char *>(&p) + sizeof p), __builtin_prefetch(reinterpret_cast<const char *>(&p) + sizeof p + 32), __builtin_prefetch(reinterpret_cast<const char *>(&p) + sizeof p + 64);
         const u32 n = p.num_vertices;
         if (n < 3 || n > 8 || p.window > windows) continue;
-        if (!last || std::memcmp(p.texheader, last->texheader, 8) || (texture && texture->colour && p.luma != last->luma) || p.window != last->window || std::memcmp(p.viewport, last->viewport, 8)) {
-            last = &p; batch = -1; texture = nullptr;
+        if (!last || !same_state(p, *last, coloured)) {
+            const u32 mix = p.texheader[0] ^ p.texheader[1] * 5u ^ p.texheader[2] * 9u ^ p.texheader[3] * 3u ^ p.window * 17u;
+            Known &seen = known[(mix ^ mix >> 6 ^ mix >> 12) & 255];
+            if (seen.p && same_state(p, *seen.p, seen.texture && seen.texture->colour)) {
+                last = &p; batch = seen.batch; texture = seen.texture;
+            } else {
+            last = &p; batch = -1; texture = nullptr; coloured = false;
             const int kind = (p.texheader[0] >> 13) & 3; const bool checker = p.texheader[0] >> 15;
             const Clip c{std::max(p.viewport[0] + rx, 0), std::max(384 - p.viewport[3] + ry, 0), std::min(p.viewport[2] + rx, 495) + 1, std::min(384 - p.viewport[1] + ry, 383) + 1, p.viewport[0] <= 0 && p.viewport[2] >= 495};
             if (kind == 1 || c.l >= c.r || c.t >= c.b) continue;
@@ -458,38 +476,54 @@ void Renderer::polygons(rt::Video &video, rt::Geo &geo) {
             if (clip < 0) { clip = int(clips_.size()); clips_.push_back(c); }
             for (size_t j = batches_.size(); j-- > 0;) if (batches_[j].texture == texture && batches_[j].kind == k && batches_[j].clip == clip && batches_[j].window == p.window) { batch = int(j); break; }
             if (batch < 0) { batch = int(batches_.size()); batches_.push_back({k, clip, p.window, texture, 0, 0, 0}); }
+            seen = {&p, texture, batch};
+            }
+            alpha = batches_[size_t(batch)].kind >= CheckerFlat ? 128 : 255; coloured = texture && texture->colour;
+            us = texture ? texture->u_scale : 0, vs = texture ? texture->v_scale : 0;
         }
         if (batch < 0) continue;
         if (at + n + 2400 > kMaxVertices || indices + (n - 2) * 3 > kMaxIndices) { ++stats.dropped; break; }
         Batch &b = batches_[size_t(batch)];
-        const u32 alpha = b.kind >= CheckerFlat ? 128 : 255;
-        const u32 colour = texture && texture->colour ? (white_ & 0xffffffu) | alpha << 24 : shade(mem, colour_word(mem, p), texture ? u32(p.luma) * 63 / 255 : p.luma >> 2, alpha);
-        const float us = texture ? texture->u_scale : 0, vs = texture ? texture->v_scale : 0;
-        const float cx = (kLeft + float(video.crtc_x() + p.center[0]) * kWide) / 200.0f - 1.0f;
-        const float cy = 1.0f - float(384 - p.center[1] + video.crtc_y()) * kHigh / 120.0f;
+        u32 colour;
+        if (coloured) colour = (white_ & 0xffffffu) | alpha << 24;
+        else {
+            const u32 word = palette[(p.texheader[3] >> 6) & 0x3ff], luma = texture ? u32(p.luma) * 63 / 255 : p.luma >> 2, key = word << 6 | luma;
+            auto &s = shades[(key ^ key >> 8 ^ key >> 14) & 255];
+            if (s.key != key) s.key = key, s.colour = shade(mem, word, luma, 0);
+            colour = s.colour | alpha << 24;
+        }
+        if (p.center[0] != centre_x || p.center[1] != centre_y) {
+            centre_x = p.center[0], centre_y = p.center[1];
+            cx = (kLeft + float(video.crtc_x() + p.center[0]) * kWide) / 200.0f - 1.0f;
+            cy = 1.0f - float(384 - p.center[1] + video.crtc_y()) * kHigh / 120.0f;
+        }
         const float depth = -depths[i];
-        bool good = true; Range range = range_[p.window];
+        s32 lo = kFar, hi = 0; // the polygon's
         Vertex *v = out + at;
         for (u32 k = 0; k < n; ++k) {
-            const float w = p.v[k].p[0];
-            good &= w > 0.0f && w < 1e9f;
-            range.lo = std::min(range.lo, w); range.hi = std::max(range.hi, w);
-            v[k] = {cx * w + p.v[k].x * px, cy * w + p.v[k].y * py, depth * w, w, p.v[k].p[1] * us, p.v[k].p[2] * vs, colour};
+            const rt::GeoVertex &from = p.v[k]; Vertex &to = v[k];
+            const float w = from.p[0]; const s32 far = std::bit_cast<s32>(w);
+            lo = std::min(lo, far); hi = std::max(hi, far);
+            to.x = cx * w + from.x * px; to.y = cy * w + from.y * py; to.z = depth * w; to.w = w;
+            to.u = from.p[1] * us; to.v = from.p[2] * vs; to.colour = colour;
         }
-        if (!good) continue;
-        if (range.lo == range.hi) // perhaps an overlay: its place on the board's picture
+        if (lo <= 0 || hi >= kFar) continue;
+        auto &whole = reach[p.window]; whole.lo = std::min(whole.lo, lo), whole.hi = std::max(whole.hi, hi);
+        Range &range = range_[p.window];
+        if (whole.lo == whole.hi) // perhaps an overlay: its place on the board's picture
             for (u32 k = 0; k < n; ++k) {
                 const float x = float(video.crtc_x() + p.center[0]) + p.v[k].x / p.v[k].p[0], y = float(384 - p.center[1] + video.crtc_y()) - p.v[k].y / p.v[k].p[0];
                 range.x0 = std::min(range.x0, x); range.x1 = std::max(range.x1, x); range.y0 = std::min(range.y0, y); range.y1 = std::max(range.y1, y);
             }
-        if (range.hi > range.lo * 1.02f) // (text_ is where it was in the last picture)
+        if (lo < text && std::bit_cast<float>(whole.hi) > std::bit_cast<float>(whole.lo) * 1.02f) // (text_ is where it was in the last picture)
             for (u32 k = 0; k < n; ++k) {
                 const float w = p.v[k].p[0]; if (w >= behind_text_) continue;
                 const int x = int(float(video.crtc_x() + p.center[0]) + p.v[k].x / w), y = int(float(384 - p.center[1] + video.crtc_y()) - p.v[k].y / w);
-                if (x >= 0 && x < 496 && y >= 0 && y < 384 && text_[y / 16] >> (x / 16) & 1) behind_text_ = w;
+                if (x >= 0 && x < 496 && y >= 0 && y < 384 && text_[y / 16] >> (x / 16) & 1) behind_text_ = w, text = std::bit_cast<s32>(w);
             }
-        range_[p.window] = range; horizon_ |= range.hi > 1000.0f;
-        b.front = std::max(b.front, depths[i]); farthest_ = farthest_ > 0 ? std::min(farthest_, depths[i]) : depths[i];
+        const s32 d = std::bit_cast<s32>(depths[i]); // (0 to 1)
+        if (d > std::bit_cast<s32>(b.front)) b.front = depths[i];
+        lowest = std::min(lowest, d); highest = std::max(highest, hi);
         if (options_ & FineOrder) { // depth = 1 - (rank + 1) / (polygons + 1), and the first is in front
             const u32 rank = u32(std::clamp((1.0f - depths[i]) * float(polys.size() + 1) - 0.5f, 0.0f, float(polys.size())));
             by_rank_[rank] = u32(refs_.size()) + 1;
@@ -498,6 +532,8 @@ void Renderer::polygons(rt::Video &video, rt::Geo &geo) {
         at += n; b.count += (n - 2) * 3; indices += (n - 2) * 3; ++stats.polys;
     }
     vertex_count_ = at;
+    for (int i = 0; i < 256; ++i) if (reach[i].hi) range_[i].lo = std::bit_cast<float>(reach[i].lo), range_[i].hi = std::bit_cast<float>(reach[i].hi);
+    horizon_ = std::bit_cast<float>(highest) > 1000.0f; if (stats.polys) farthest_ = std::bit_cast<float>(lowest);
     u32 first = 0;
     for (Batch &b : batches_) { b.first = first; first += b.count; b.count = 0; }
     u16 *const index = indices_[slot_];
@@ -519,7 +555,10 @@ void Renderer::polygons(rt::Video &video, rt::Geo &geo) {
     stats.batches = unsigned(batches_.size());
 }
 
-void Renderer::draw_polygons(int pass, float shift, float plane) {
+static const u32 *commands_end() { u32 *b, size, at; GPUCMD_GetBuffer(&b, &size, &at); return b + at; }
+
+bool Renderer::draw_polygons(int pass, float shift, float plane, bool one) {
+    bool drawn = false;
     const u16 *const index = indices_[slot_];
     const u32 sx = smooth_ ? 2 : 1, sy = broad_ ? 2 : 1; // the target's pixels per screen pixel: across its 240, along its 400
     // With no horizon in the picture (the select screens: objects before a tile backdrop, which is on the screen) each
@@ -541,7 +580,7 @@ void Renderer::draw_polygons(int pass, float shift, float plane) {
         if (b.window != window) {
             const Range &r = range_[window = b.window]; const bool deep = r.hi > r.lo * 1.02f;
             if (deep) C3D_FVUnifSet(GPU_VERTEX_SHADER, eye_, shift, horizon_ ? plane : r.hi, 0, 0);
-            else C3D_FVUnifSet(GPU_VERTEX_SHADER, eye_, wide_ && blocks_[2] && needle(r) ? -40.0f / 200.0f : 0.0f, 0, 0, 0);
+            else C3D_FVUnifSet(GPU_VERTEX_SHADER, eye_, 0, 0, wide_ && blocks_[2] && needle(r) ? -40.0f / 200.0f : 0.0f, 0);
         }
         if (b.texture) {
             C3D_Tex &t = b.texture->tex; // (the library reads these when it draws, not when it binds)
@@ -551,7 +590,9 @@ void Renderer::draw_polygons(int pass, float shift, float plane) {
             C3D_TexBind(0, &t);
         }
         C3D_DrawElements(GPU_TRIANGLES, int(b.count), C3D_UNSIGNED_SHORT, index + b.first);
+        if (!std::exchange(drawn, true) && pass == 0) { after_first_ = commands_end(); if (one) break; }
     }
+    return drawn;
 }
 
 // Text is on the screen, and what comes nearer than view.plane stands out of it. But text over a car close by (the end of a
@@ -588,6 +629,7 @@ void Renderer::draw(rt::Video &video, rt::Geo &geo, const View &view) {
     for (const Range &r : range_) race_ |= needle(r);
     settle_plane(view.plane);
     const u32 back = quads(nullptr, wide_), back_count = vertex_count_ - back, front = quads(&video.foreground16(), wide_), front_count = vertex_count_ - front;
+    const u32 *same = nullptr; u32 words = 0; // the left eye's commands that serve the right one too
     for (int i = 0; i < (stereo_ ? 2 : 1); ++i) {
         C3D_RenderTargetClear(target_[i], C3D_CLEAR_ALL, 0x000000ff, 0);
         C3D_FrameDrawOn(target_[i]);
@@ -597,12 +639,19 @@ void Renderer::draw(rt::Video &video, rt::Geo &geo, const View &view) {
         BufInfo_Init(buffers);
         BufInfo_Add(buffers, vertices_[slot_], sizeof(Vertex), 3, 0x210);
         C3D_CullFace(GPU_CULL_NONE);
-        const float shift = stereo_ ? (i ? 1.0f : -1.0f) * view.pixels / 200.0f : 0.0f; // (far: the right eye's to the right)
+        const float shift = stereo_ ? view.pixels / 200.0f : 0.0f;
+        C3D_FVUnifSet(GPU_VERTEX_SHADER, side_, i ? 1.0f : -1.0f, 0, 0, 0); // (far: the right eye's to the right)
         const bool polygons = !(options_ & NoPolygons), under = options_ & BackFirst;
         if (under && !(options_ & NoBack)) draw_layer(back_, back, back_count, false);
-        if (polygons) draw_polygons(0, shift, plane_);
-        if (!under && !(options_ & NoBack)) draw_layer(back_, back, back_count, false); // where no polygon is
-        if (polygons) draw_polygons(1, shift, plane_);
+        // The right eye: what the left one's first batch sets (and its own target and side), then the same commands, copied: from
+        // there on nothing differs. The front layer, drawn last, sets all that they changed, so the library's idea of the GPU's state holds.
+        if (same) { draw_polygons(0, shift, plane_, true); GPUCMD_AddRawCommands(same, words); }
+        else {
+            const bool any = polygons && draw_polygons(0, shift, plane_);
+            if (!under && !(options_ & NoBack)) draw_layer(back_, back, back_count, false); // where no polygon is
+            if (polygons) draw_polygons(1, shift, plane_);
+            if (any && !under && !(options_ & NoFront) && front_count) same = after_first_, words = u32(commands_end() - after_first_);
+        }
         if (!(options_ & NoFront)) draw_layer(front_, front, front_count, true);
     }
     GSPGPU_FlushDataCache(vertices_[slot_], vertex_count_ * sizeof(Vertex));

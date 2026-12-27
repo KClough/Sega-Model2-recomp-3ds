@@ -1,7 +1,9 @@
 ; Positions: x, y = the top screen's NDC (landscape) times w; z = -depth * w; w = the view distance.
 ; The screen is mounted turned: clip x is the picture's y, clip y minus its x.
-; eye.x * (w - eye.y): the stereo shift of a point at distance w (0 for the tile layers, whose eye is 0).
+; side.x * eye.x * (w - eye.y): the stereo shift of a point at distance w (0 for the tile layers, whose eye is 0); side: -1 the
+; left eye, 1 the right one, the only constant that differs between them. eye.z * w: the same shift in both.
 .fvec eye
+.fvec side
 .constf consts(1.0, 0.0, 0.00392156862745, 0.0)
 .out outpos position
 .out outtc0 texcoord0
@@ -13,7 +15,10 @@
 	mov r0, inpos
 	add r1, -eye.yyyy, r0.wwww
 	mul r1, eye.xxxx, r1
+	mul r1, side.xxxx, r1
 	add r1.x, r0.xxxx, r1.xxxx
+	mul r3, eye.zzzz, r0.wwww
+	add r1.x, r1.xxxx, r3.xxxx
 	mov r2.x, r0.yyyy
 	mov r2.y, -r1.xxxx
 	mov r2.zw, r0.zwzw

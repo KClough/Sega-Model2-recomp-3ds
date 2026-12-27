@@ -62,10 +62,11 @@ private:
     u32 quads(const std::vector<u16> *front, bool wide); // a tile layer's vertices (front: in its movable blocks)
     void draw_layer(C3D_Tex &tex, u32 first, u32 count, bool cutout);
     void polygons(rt::Video &video, rt::Geo &geo);      // their vertices, indices and batches
-    void draw_polygons(int pass, float shift, float plane); // pass 0: the solid ones, 1: the half see-through ones
+    bool draw_polygons(int pass, float shift, float plane, bool one = false); // pass 0: the solid ones, 1: the half see-through ones; one: the first batch only
+    const u32 *after_first_ = nullptr;                  // the GPU commands after pass 0's first batch
     void set_mode(bool stereo, bool smooth, bool broad, u32 formats);
 
-    DVLB_s *shader_; shaderProgram_s program_; int eye_;
+    DVLB_s *shader_; shaderProgram_s program_; int eye_, side_;
     C3D_AttrInfo attributes_;
     C3D_RenderTarget *target_[2] = {}; bool stereo_ = false, smooth_ = false, broad_ = false; u32 formats_ = 0, options_ = 0; // (left eye or the whole, right eye)
     struct Range { float lo, hi, x0, x1, y0, y1; } range_[256];         // each window's nearest and farthest w, and place

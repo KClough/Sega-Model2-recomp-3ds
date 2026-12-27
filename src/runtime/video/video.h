@@ -246,6 +246,9 @@ private:
     std::vector<uint16_t> dec_tiles_;          // tile values as last decoded
     bool dec_valid_ = false;
 #ifdef M2_DC_SPEED
+#ifdef M2_N3DS
+    bool regs_touched_ = true;  // tile RAM 0x8000-0xdfff (scroll, line tables, window masks) written since it was compared
+#endif
     bool dec_dirty_any_ = true; // some dec_char_dirty_ flag set (clear only then; build_layer skips by blocks without)
 #endif
 #endif
@@ -293,6 +296,12 @@ private:
     // [category][pixmap layer][row of tiles]) are composed (line_filter_).
     bool back_full_ = true, front_full_ = true;
     uint8_t dirty_rows_[2][4][64] = {};
+#ifdef M2_N3DS
+    uint64_t dirty_cells_[2][64] = {}; // by category and row of tiles, a bit a column: rebuilt in any layer
+    bool plain_masks_ = false; // the window masks are all 0 (looked at when written)
+    uint32_t regs_changes_ = 0, masks_looked_ = 0;
+    bool cells16(int cat, bool all);
+#endif
     const uint8_t *line_filter_ = nullptr; // compose only lines y with line_filter_[y] set (nullptr: all)
     bool composed_uses_[2][4] = {}; // [category][pixmap layer]: the layer (or its split pair) had such tiles when composed
     uint64_t composed_lines_[2] = {}, composes_[2] = {}, full_composes_[2] = {}; // counts (lines composed, and how)

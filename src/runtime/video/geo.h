@@ -238,6 +238,11 @@ private:
     raster_state raster_;
     geo_state geo_;
 
+#ifdef M2_N3DS
+public:
+    void set_buffer(uint32_t *buffer) { buffer_ = buffer; } // (a parse only reads it)
+private:
+#endif
     GeoPtr buf(uint32_t i) { return GeoPtr{buffer_, 0x8000, i}; }
     uint16_t float_to_zval(float floatval, int32_t z_adjust);
     bool check_culling(raster_state *raster, uint32_t attr, float min_z, float max_z);

@@ -3,7 +3,7 @@
 Sega's Model 2A game for the New 3DS, with a citro3d renderer. It runs from your own `srallyc` ROM set. The program holds no
 ROMs, and no code or data made from them. A work in progress; it hasn't been tested on an original 3DS, which has less memory than it needs.
 
-- Stereo 3D on the slider, and widescreen in races. No frames are skipped. Edge smoothing is optional: it halves the pictures a second.
+- Stereo 3D on the slider, and widescreen in races. When a field runs late, its picture is left out so that the game and its sound keep their speed. Edge smoothing is optional: it halves the pictures a second.
 - Region (Japan, USA, Export) and difficulty chosen in a menu before the game loads.
 - Settings and high scores are saved.
 
@@ -91,12 +91,18 @@ These are for the recompiled game of older builds, not for the interpreters:
 | geometry and sound, core 2 | 11.2 | 15.2 | 17.4 |
 | GPU | 10.5 | 14.4 | 17.4 |
 
+The first build with the interpreters, played on 27 December 2026: it works, but a little slower than before, and the sound broke
+up in a few sections. In its log 885 fields took longer than 17.4 ms; the slowest ten seconds, a race's start, ran at 83 % speed.
+
+Since then the main core has less to do: in the emulator's scripted race 11.2 to 17.8 ms a field became 8.6 to 14.2, averaged over 200 fields. Only the 8 x 8 cells whose tiles changed are composed, and the right eye reuses the left one's commands. The sound
+board also runs on alone while the game is late. These changes have not been run on the console yet.
+
 In the emulator (processor clock 160 %, a scripted race), the interpreters add 1.1 to 1.5 ms a field to the main core and 0.7 to
 0.9 ms to the sound. Races hold 57.5 pictures a second there, as before, and both builds dip to about 52 while a race loads.
 
 ## Not checked yet
 
-- The interpreters' speed on the console.
+- The faster build's speed and sound on the console.
 - The C-stick pedals: emulator only so far.
 - Smoothing at the full rate: held-still scenes took 11 to 16 ms of the GPU, races were not tried.
 - Objects the arcade drops outside its 4:3 view may appear late at the far sides in widescreen.

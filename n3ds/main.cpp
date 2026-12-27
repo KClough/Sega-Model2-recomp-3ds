@@ -73,7 +73,7 @@ static rt::M2Board::Images load_images() {
     g_linear = Images;
     rt::M2Board::Images img = n3ds::load_rom_set(rom_zip(), [&](int p) { if (p / 5 != shown) shown = p / 5, std::printf("\r  %d%% ", p), gfxFlushBuffers(); });
     g_linear = None;
-    note("\nthe ROM set took %.1f s\n", ms(svcGetSystemTick() - from));
+    note("\nthe ROM set took %.1f s\n", ms(svcGetSystemTick() - from) / 1000);
     return img;
 }
 
@@ -88,30 +88,43 @@ public:
             ndspSetOutputMode(NDSP_OUTPUT_STEREO); ndspChnReset(0); ndspChnSetInterp(0, NDSP_INTERP_LINEAR);
             ndspChnSetRate(0, 44100.0f); ndspChnSetFormat(0, NDSP_FORMAT_STEREO_PCM16);
             std::memset(buffers_, 0, sizeof buffers_);
+            ndspSetCallback([](void *p) { static_cast<Sound *>(p)->look(); }, this);
         } else say("no sound: ndspInit failed (dspfirm.cdc missing?)\n");
         worker_.open([](void *p) { static_cast<Sound *>(p)->job(); }, this, n3ds::kSoundPriority);
     }
+    ~Sound() { if (live_) ndspSetCallback(nullptr, nullptr); } // (left by an error)
     void run(rt::GameLoop::SoundPacket &&p) { // (in order; at most two waiting or running)
         while (queued_ >= 2) finish_one();
-        packets_[put_] = std::move(p); put_ ^= 1; ++queued_; worker_.start();
+        packets_[put_] = std::move(p); put_ ^= 1; ++queued_; __atomic_add_fetch(&waiting_, 1, __ATOMIC_SEQ_CST); worker_.start();
     }
     void finish() { while (queued_) finish_one(); }
     u64 take_busy() { const u64 now = worker_.ticks; return now - std::exchange(seen_, now); }
-    void close() { finish(); worker_.close(); if (live_) { ndspChnWaveBufClear(0); ndspExit(); live_ = false; } }
-    u64 wait_ticks = 0; double loud = 0; unsigned gaps = 0, dropped = 0; float peak = 0;
+    void close() { if (live_) ndspSetCallback(nullptr, nullptr); finish(); worker_.close(); if (live_) { ndspChnWaveBufClear(0); ndspExit(); live_ = false; } }
+    u64 wait_ticks = 0; double loud = 0; unsigned gaps = 0, dropped = 0, extra = 0; float peak = 0;
 private:
-    static constexpr int kBuffers = 12, kMax = 1024, kAhead = 4; // a buffer = one board frame, 17.4 ms
+    static constexpr int kBuffers = 12, kMax = 1024, kAhead = 4, kLow = 2; // a buffer = one board frame, 17.4 ms
     void finish_one() { wait_ticks += worker_.finish(); --queued_; }
+    int queued() const { int n = 0; for (const ndspWaveBuf &w : buffers_) n += w.status == NDSP_WBUF_QUEUED || w.status == NDSP_WBUF_PLAYING; return n; }
+    // The DSP's thread, every 5 ms. The game is behind and the sound about to run out: the board, a computer of its own, goes on
+    // alone for a frame (its music and engines carry on; what the game says next comes a little later).
+    void look() { if (board_ && queued() < kLow && !__atomic_load_n(&waiting_, __ATOMIC_SEQ_CST) && !__atomic_exchange_n(&asked_, true, __ATOMIC_SEQ_CST)) worker_.again(); }
     void job() {
-        rt::GameLoop::SoundPacket &packet = packets_[take_]; take_ ^= 1;
-        packet.execute();
-        snd::Board *b = packet.sound(); if (!b) return;
+        if (__atomic_load_n(&waiting_, __ATOMIC_SEQ_CST)) {
+            rt::GameLoop::SoundPacket &packet = packets_[take_]; take_ ^= 1; __atomic_sub_fetch(&waiting_, 1, __ATOMIC_SEQ_CST);
+            packet.execute();
+            if ((board_ = packet.sound())) play(board_);
+        } else { // asked for by look(), or that one's turn came with the game's
+            worker_.uncounted = true;
+            if (queued() < kLow) { ++extra; board_->advance(1.0 / rt::GameLoop::kFrameHz); play(board_); }
+        }
+        __atomic_store_n(&asked_, false, __ATOMIC_SEQ_CST);
+    }
+    void play(snd::Board *b) {
         b->take_fm(); const std::vector<float> pcm = b->take_pcm();
         const size_t n = std::min<size_t>(pcm.size() / 2, kMax); if (!n) return;
         for (size_t i = 0; i < n * 2; ++i) peak = std::max(peak, std::fabs(pcm[i])), loud += std::fabs(pcm[i]);
         if (!live_) return;
-        int queued = 0;
-        for (const ndspWaveBuf &w : buffers_) queued += w.status == NDSP_WBUF_QUEUED || w.status == NDSP_WBUF_PLAYING;
+        const int queued = this->queued();
         if (queued > 8) { ++dropped; return; } // ahead of the DSP's clock
         if (!queued) { ++gaps; for (int i = 0; i < kAhead; ++i) add(nullptr, n); }
         add(pcm.data(), n);
@@ -127,7 +140,7 @@ private:
         DSP_FlushDataCache(o, n * 4); ndspChnWaveBufAdd(0, &w); at_ = (at_ + 1) % kBuffers;
     }
     n3ds::Worker worker_; rt::GameLoop::SoundPacket packets_[2]; unsigned put_ = 0, take_ = 0, queued_ = 0; bool live_ = false;
-    u64 seen_ = 0;
+    u64 seen_ = 0; snd::Board *volatile board_ = nullptr; int waiting_ = 0; bool asked_ = false; // packets not begun; look() has asked
     ndspWaveBuf buffers_[kBuffers]; s16 *data_ = nullptr; int at_ = 0;
 };
 
@@ -329,11 +342,12 @@ static void play() {
     std::string history; // play: the figures every ten seconds, written on leaving (no SD card writes in a race)
 
     const u64 period = u64(double(SYSCLOCK_ARM11) / rt::GameLoop::kFrameHz + 0.5);
-    u64 next = svcGetSystemTick(), mark = next, t_game = 0, t_draw = 0, t_gpu = 0, worst = 0, worst_field = 0, worst_gpu = 0; unsigned fields = 0, pictures = 0, late = 0, over = 0; u64 count = 0;
+    u64 next = svcGetSystemTick(), mark = next, t_game = 0, t_draw = 0, t_gpu = 0, worst = 0, worst_field = 0, worst_gpu = 0; unsigned fields = 0, pictures = 0, late = 0, skipped = 0, over = 0; u64 count = 0; bool behind = false, just_skipped = false;
     int rate = 1; bool composed = false; // composed: the last vblank left a picture to draw
     size_t bench_at = 0; int moving = -1; float pixels = 0; u64 drawing = 0, build_ticks = 0, geo_wait = 0, gpu_wait = 0; unsigned built = 0; std::string slow;
     board.before_vblank = [&] { // the picture whose layers were composed and polygons parsed at the last vblank
         if (!std::exchange(composed, rate == 1 || !(board.frame() & 1))) return; // (as this vblank will do)
+        if (std::exchange(behind, false)) { ++skipped; return; }
         if (test.bench && bench_at < std::size(kStillFrames) && board.frame() >= kStillFrames[bench_at]) { ++bench_at; bench_scene(renderer, video, geo, look, board.frame()); moving = -1; }
         u32 options = look.options; const int before = moving;
         if (test.bench && board.frame() >= 2000) options = kMoving[moving = int(board.frame() % std::size(kMoving))].options;
@@ -356,6 +370,8 @@ static void play() {
         const int sides = pixels > 0.0f ? std::min(int(std::ceil(pixels * std::max(1.0f, look.plane / 0.9f - 1.0f) * 496.0f / 320.0f)) + 1, 96) : 0;
         if (const int m = sides + (look.wide ? n3ds::Renderer::kWideMargin : 0); m != margin) geo.set_wide_margin(margin = m);
         const u64 begin = svcGetSystemTick(); drawing = 0;
+        // More than half a field late: this field goes without its picture, so that the game (and its sound) keep their speed.
+        behind = (!test.on || test.pace) && rate == 1 && !just_skipped && s64(begin - next) > s64(period / 2); just_skipped = behind;
         auto packet = game.run_frame_sound_packet(!test.on ? controls(read_pad()) : test.presses.empty() ? test.script.at(board.frame()) : controls(test.pad(count)));
         u64 t = svcGetSystemTick() - begin; worst_field = std::max(worst_field, t); over += t > period;
         if (t > period && slow.size() < 60000) { // which fields did not fit, and why
@@ -374,10 +390,10 @@ static void play() {
             sound.finish();
             const u64 now = svcGetSystemTick(); const double n = fields, span = ms(now - mark), p = std::max(pictures, 1u);
             const auto &s = renderer.stats;
-            char line[600];
-            std::snprintf(line, sizeof line, "speed %5.1f%%   pictures/s %4.1f  \ngame %5.2f max %5.2f draw %5.2f  \ngeometry %5.2f wait %5.2f  \nsound %5.2f wait %5.2f gpu %5.2f max %5.2f  \nfield max %5.2f over %u  \npolygons %4u batches %3u  \ntextures %3u %4u KB fast %4u evicted %u drop %u  \nlate %u sound gaps %u ahead %u  \npeak %.3f  \nstereo %.1f of %.1f px, screen at %.1f (under text %.1f race %d)  \nsmoothing %s widescreen %s \n",
+            char line[640];
+            std::snprintf(line, sizeof line, "speed %5.1f%%   pictures/s %4.1f  \ngame %5.2f max %5.2f draw %5.2f  \ngeometry %5.2f wait %5.2f  \nsound %5.2f wait %5.2f gpu %5.2f max %5.2f  \nfield max %5.2f over %u  \npolygons %4u batches %3u  \ntextures %3u %4u KB fast %4u evicted %u drop %u  \nlate %u skipped %u sound gaps %u extra %u ahead %u  \npeak %.3f  \nstereo %.1f of %.1f px, screen at %.1f (under text %.1f race %d)  \nsmoothing %s widescreen %s \n",
                 n / span * 1000.0 / rt::GameLoop::kFrameHz * 100.0, pictures / span * 1000.0, ms(t_game) / n, ms(worst), ms(t_draw) / p,
-                ms(geo.take_busy()) / n, ms(geo.wait_ticks) / n, ms(sound.take_busy()) / n, ms(sound.wait_ticks) / n, ms(t_gpu) / p, ms(worst_gpu), ms(worst_field), over, s.polys, s.batches, s.textures, s.texture_kb, s.fast_kb, s.evicted, s.dropped, late, sound.gaps, sound.dropped, double(sound.peak), double(pixels), double(look.pixels), double(renderer.stats.plane), double(renderer.stats.under_text), int(renderer.stats.race), look.smooth ? "on" : "off", look.wide ? "on" : "off");
+                ms(geo.take_busy()) / n, ms(geo.wait_ticks) / n, ms(sound.take_busy()) / n, ms(sound.wait_ticks) / n, ms(t_gpu) / p, ms(worst_gpu), ms(worst_field), over, s.polys, s.batches, s.textures, s.texture_kb, s.fast_kb, s.evicted, s.dropped, late, skipped, sound.gaps, sound.extra, sound.dropped, double(sound.peak), double(pixels), double(look.pixels), double(renderer.stats.plane), double(renderer.stats.under_text), int(renderer.stats.race), look.smooth ? "on" : "off", look.wide ? "on" : "off");
             if (kDebug) std::printf("\x1b[13;1H%s", line);
             std::string flat; for (char *c = line; *c; ++c) if (*c == '\n') flat += "| "; else if (*c != ' ' || flat.empty() || flat.back() != ' ') flat += *c;
             if (test.bench) for (size_t i = 0; i < std::size(kMoving); ++i) {

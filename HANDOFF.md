@@ -1,5 +1,28 @@
 # Handoff
 
+## New 3DS: a lighter main core, and sound that survives slow fields (2026-12-27)
+
+The first ROM-set CIA was played on the console: it works, a little slower
+than the recompiled build, and the sound broke up in a few sections (885
+fields over 17.4 ms, half of them waiting for the geometry; the slowest ten
+seconds at 83 % speed). Changes, all under `M2_N3DS` or in `n3ds/`:
+- `video.cpp`: `decode_layers` looks only at written tiles and characters;
+  `cells16` composes only the 8 x 8 cells whose tiles changed, when no
+  scroll, split or window mask is in use (else `compose16`, as before).
+- `renderer.cpp`: polygon states and shades cached; the right eye copies the
+  left one's GPU commands (the shader's `side` uniform tells them apart).
+- `geo.cpp`: a job's buffer RAM is read in place, not copied a second time.
+- `main.cpp`: a field that begins over half a period late goes without its
+  picture, never two in a row; the sound board runs a frame on its own when
+  under two buffers are queued and the game has sent nothing.
+Emulator at 160 % clock, scripted race: main core 11.2-17.8 ms a field to
+8.6-14.2, the race's start 91.5 % to 100 % speed, sound gaps 8 to 1. The
+extra sound frames change when replies reach the game, so console runs are
+not repeatable to the bit; the scripted hashes stayed the same. Checked: RAM
+and hashes on the host over 12,000 frames (race, attract), pictures of 8
+moments in both eyes and in 2D the same byte for byte, `CHECK=1` clean.
+These changes are not yet run on the console.
+
 ## New 3DS: the game runs from the player's ROM set; .cia and .3dsx releases (2026-12-27)
 
 `n3ds/romcode/` replaces the recompiled code of the i960, the TGP and the
@@ -15,7 +38,7 @@ Checked against the recompiled game on the host: race and attract scripts,
 12,000 frames each, the same RAM, hashes and sound levels. On the emulator at
 160 % clock +1.1-1.5 ms a field on the main core, +0.7-0.9 ms for the sound,
 races at 57.5 pictures/s; also run with null and alignment traps
-(`CHECK=1`). Not yet run on the console.
+(`CHECK=1`). Played on the console on 2026-12-27 (see above).
 The 3DS target of `n3ds/build.sh` now builds this; `ROMCODE=0` is the old way,
 for comparisons only. `n3ds/cia/build.sh` packages; the workflow publishes on
 a `3ds-v*` tag (it refuses while RELEASE.md has its placeholder).

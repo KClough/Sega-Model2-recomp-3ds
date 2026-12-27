@@ -58,7 +58,6 @@ private:
     void join() { while (queued_) finish_one(); }
     struct Job { std::unique_ptr<uint32_t[]> buffer; uint32_t start = 0, zclip = 0; bool skip = false; size_t count = 0; std::exception_ptr error; };
     uint32_t *live_;
-    std::unique_ptr<uint32_t[]> buffer_; // the geometrizer's: the running job's copy
     GeoCore core_;
     Job jobs_[2];
     unsigned put_ = 0, take_ = 0, run_ = 0, queued_ = 0; // places in jobs_: main, main, the thread; jobs not finished

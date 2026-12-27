@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 namespace rt {
 
@@ -127,6 +128,10 @@ void Video::build_layer(int layer) {
             continue;
         }
 #endif
+#ifdef M2_N3DS
+        const uint16_t val = tile(t | base);
+        if (dec_valid_ && val == dec_tiles_[base + t] && !dec_char_dirty_[val & 0x3fff]) continue;
+#endif
         build_tile(layer, t);
     }
 }
@@ -181,9 +186,15 @@ void Video::build_tile(int layer, uint32_t t) {
     if (cls & 0x80) {
         (cls & 1 ? front_dirty_ : back_dirty_) = true;
         dirty_rows_[cls & 1][layer][row] = 1;
+#ifdef M2_N3DS
+        dirty_cells_[cls & 1][row] |= uint64_t(1) << (t & 63);
+#endif
     }
     (category ? front_dirty_ : back_dirty_) = true;
     dirty_rows_[category][layer][row] = 1;
+#ifdef M2_N3DS
+    dirty_cells_[category][row] |= uint64_t(1) << (t & 63);
+#endif
     if (layer == 2) scroll_dirty_[t] = 1;
     if (cls & 0x80) {
         --row_tiles_[layer][row][cls & 1];
@@ -207,6 +218,38 @@ void Video::decode_layers() {
     // board reports both): no tile can need rebuilding, so skip the 16,384
     // tile compares.
     if (dec_valid_ && write_tracking_ && !tile_memory_touched_ && !character_memory_touched_) return;
+#endif
+#ifdef M2_N3DS
+    // Only what the board reported: the 256-byte character pages and 64-byte tile blocks written since.
+    if (dec_valid_ && write_tracking_) {
+        if (dec_dirty_any_) std::fill(dec_char_dirty_.begin(), dec_char_dirty_.end(), uint8_t(0));
+        dec_dirty_any_ = false;
+        for (size_t w = 0; w < char_pages_.size(); ++w)
+            for (uint64_t bits = char_pages_[w]; bits; bits &= bits - 1) {
+                const size_t page = (w * 64 + size_t(__builtin_ctzll(bits))) * 256;
+                for (size_t at = page; at < page + 256; at += 32)
+                    if (std::memcmp(char_ram_ + at, dec_chars_.data() + at, 32) != 0) {
+                        std::memcpy(dec_chars_.data() + at, char_ram_ + at, 32);
+                        dec_char_dirty_[at / 32] = 1;
+                        dec_dirty_any_ = true;
+                        ++profile_.characters_changed;
+                    }
+            }
+        for (size_t w = 8; w < 14; ++w) regs_touched_ |= tile_blocks_[w] != 0;
+        if (dec_dirty_any_) { // any tile may show a changed character
+            for (int l = 0; l < 4; l++) build_layer(l);
+        } else {
+            for (size_t w = 0; w < 8; ++w) // the four tilemaps: 32 tiles a block
+                for (uint64_t bits = tile_blocks_[w]; bits; bits &= bits - 1) {
+                    const size_t at = (w * 64 + size_t(__builtin_ctzll(bits))) * 64;
+                    const uint32_t first = uint32_t(at & 0x1fff) >> 1;
+                    for (uint32_t t = first; t < first + 32; ++t) build_tile(int(at >> 13), t);
+                }
+        }
+        tile_blocks_.fill(0), char_pages_.fill(0);
+        character_memory_touched_ = tile_memory_touched_ = false;
+        return;
+    }
 #endif
     if (dec_valid_ && (character_memory_touched_ || !write_tracking_)) {
 #ifdef M2_DC_SPEED
@@ -693,6 +736,50 @@ bool Video::scroll_mode(int &sx, int &sy) const {
 // of the layer, or of its pair in the split modes: draw()'s every path),
 // and those in extra_lines (line-scroll entries changed; may be null),
 // cleared and drawn again: the same pixels as composing all of it.
+#ifdef M2_N3DS
+// The layers with nothing scrolled, split, switched off or masked (Sega Rally's, always): only the 8 x 8 cells whose tiles
+// changed, or all, each as draw() and draw_rect() make it. An empty mask hides layers 1 and 3 and leaves 0 and 2 whole; layer 2
+// is drawn opaque behind, whatever its tiles' category. False: not such a case, nothing done.
+bool Video::cells16(int cat, bool all) {
+    if (!plain_masks_ || (!cat && back_scroll_)) return false;
+    for (uint32_t r = 0; r < 8; ++r) if (tile(0x5000 + r)) return false;
+    static_assert(kLayerStride == 512);
+    std::vector<uint16_t> &buffer = cat ? sys24_16_ : screen16_;
+    const uint8_t want = uint8_t(PIXEL_LAYER0 | cat);
+    if (all && cat) std::memset(buffer.data(), 0, size_t(H) * 512 * 2);
+    for (uint32_t row = 0; row < uint32_t(H) / 8; ++row) {
+        const uint64_t cells = all ? ~uint64_t(0) : dirty_cells_[cat][row];
+        if (!cells) continue;
+        for (uint64_t bits = cells; bits; bits &= bits - 1) {
+            const uint32_t col = uint32_t(__builtin_ctzll(bits)), from = row * 8 * 512 + col * 8;
+            uint16_t *out = buffer.data() + from;
+            const uint8_t near = tile_class_[0][row * 64 + col], far = tile_class_[2][row * 64 + col];
+            const auto over = [&](int l, uint8_t cls, const uint16_t *pens) {
+                if ((cls & 1) != cat || !(cls & 2)) return; // the other layers', or empty
+                const uint16_t *p = pixmap_[l].data() + from; const uint8_t *f = flags_[l].data() + from;
+                uint16_t *o = out;
+                for (uint32_t y = 0; y < 8; ++y, p += 512, f += 512, o += 512)
+                    for (uint32_t x = 0; x < 8; ++x) if (f[x] == want) o[x] = pens[p[x]];
+            };
+            if (cat) {
+                if (!all) for (uint32_t y = 0; y < 8; ++y) std::memset(out + y * 512, 0, 16);
+                over(2, far, pens1555_); over(0, near, pens1555_);
+            } else {
+                if ((near & 1) || !(near & 4)) {
+                    const uint16_t *p = pixmap_[2].data() + from;
+                    for (uint32_t y = 0; y < 8; ++y, p += 512) for (uint32_t x = 0; x < 8; ++x) out[y * 512 + x] = pens565_[p[x]];
+                }
+                over(0, near, pens565_);
+            }
+        }
+        if (cat) for (uint32_t y = row * 8; y < row * 8 + 8; ++y) front16_lines_[y] = 1;
+    }
+    ++(cat ? front16_generation_ : back16_generation_);
+    ++composes_[cat];
+    return true;
+}
+#endif
+
 void Video::compose16(int cat, const bool uses[4], const uint8_t *extra_lines) {
     bool &dirty = cat ? front_dirty_ : back_dirty_;
     bool &full = cat ? front_full_ : back_full_;
@@ -702,6 +789,9 @@ void Video::compose16(int cat, const bool uses[4], const uint8_t *extra_lines) {
     const bool scrolled = !cat && back_scroll_;
     const uint16_t clear = cat || scrolled ? uint16_t(0) : pens565_[0];
     const int layers = scrolled ? 2 : 4; // pixmap layers drawn: 0 to layers - 1
+#ifdef M2_N3DS
+    if ((dirty || full) && !extra_lines && cells16(cat, full)) dirty = full = false;
+#endif
     if (dirty || full || extra_lines) {
         uint8_t lines[H];
         int count = H;
@@ -750,6 +840,9 @@ void Video::compose16(int cat, const bool uses[4], const uint8_t *extra_lines) {
     }
     dirty = full = false;
     std::memset(dirty_rows_[cat], 0, sizeof dirty_rows_[cat]);
+#ifdef M2_N3DS
+    std::memset(dirty_cells_[cat], 0, sizeof dirty_cells_[cat]);
+#endif
     for (int l = 0; l < 4; ++l) composed_uses_[cat][l] = uses[l];
 }
 #endif
@@ -834,8 +927,15 @@ void Video::screen_update(const std::vector<GeoPoly> &polys, int windows, const 
         uint8_t scroll_lines[4][H];
         if (regs_copy_.empty()) {
             regs_copy_.assign(tile_ram_ + kRegs, tile_ram_ + kRegs + kRegsSize);
+#ifdef M2_N3DS
+            ++regs_changes_;
+#endif
             for (bool &c : state_changed) c = true;
+#ifdef M2_N3DS
+        } else if ((!write_tracking_ || std::exchange(regs_touched_, false)) && std::memcmp(tile_ram_ + kRegs, regs_copy_.data(), kRegsSize) != 0) {
+#else
         } else if (std::memcmp(tile_ram_ + kRegs, regs_copy_.data(), kRegsSize) != 0) {
+#endif
             auto old_word = [&](uint32_t word) { return le16(regs_copy_.data(), word - kRegs / 2); };
             auto differs = [&](uint32_t word, uint32_t words) {
                 const size_t at = size_t(word) * 2;
@@ -853,7 +953,13 @@ void Video::screen_update(const std::vector<GeoPoly> &polys, int windows, const 
                 }
             }
             regs_copy_.assign(tile_ram_ + kRegs, tile_ram_ + kRegs + kRegsSize);
+#ifdef M2_N3DS
+            ++regs_changes_;
+#endif
         }
+#ifdef M2_N3DS
+        if (masks_looked_ != regs_changes_) masks_looked_ = regs_changes_, plain_masks_ = std::all_of(regs_copy_.begin() + 0x4000, regs_copy_.end(), [](uint8_t b) { return !b; }); // (0x6000 on, in words)
+#endif
         // The scrolled layer on or off (back_scrolled): every back line again
         // when that changes (the buffer's contents and format change).
         int sx = 0, sy = 0;
