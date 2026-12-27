@@ -165,6 +165,9 @@ TgpBoard::TgpBoard(const std::vector<uint8_t> &tables, std::vector<uint8_t> copr
     tgp_.tables = tables_.data();
     // MAME machine_reset: "initialize bufferram to a sane default".
     for (auto &w : buffer_) w = 0x07800f0f;
+#ifdef M2_N3DS
+    for (auto &p : g_buffer_pages) p = 3;
+#endif
 }
 
 #ifdef M2_DC_MEMORY
@@ -178,6 +181,9 @@ TgpBoard::TgpBoard(const std::vector<uint8_t> &tables, RomSource &rom) : tables_
 #endif
     tgp_.tables = tables_.data();
     for (auto &w : buffer_) w = 0x07800f0f;
+#ifdef M2_N3DS
+    for (auto &p : g_buffer_pages) p = 3;
+#endif
 }
 #endif
 
@@ -307,6 +313,9 @@ void TgpBoard::mem_w(uint32_t adr, uint32_t v) {
 #ifdef M2_TGP_PROFILE
     ++tgp_profile.bank_w;
 #endif
+#ifdef M2_N3DS
+    if (adr & 0x400000) g_buffer_pages[(adr & 0x7fff) >> 8] = 3;
+#endif
     if (adr & 0x400000) buffer_[adr & 0x7fff] = v;
 }
 
@@ -320,12 +329,18 @@ void TgpBoard::buffer_w(uint32_t byte_offset, uint32_t data, uint32_t mask) {
     if (!sharc_ && !in_.empty()) run_tgp();
     uint32_t &w = buffer_[(byte_offset >> 2) & 0x7fff];
     w = (w & ~mask) | (data & mask);
+#ifdef M2_N3DS
+    g_buffer_pages[(byte_offset >> 10) & 127] = 3;
+#endif
 }
 
 void TgpBoard::push_geo(uint32_t data) {
     const uint32_t i = geo_write_start_ / 4;
     if (i >= 0x8000) throw TgpFatal("geometrizer push past the end of buffer RAM");
     buffer_[i] = data;
+#ifdef M2_N3DS
+    g_buffer_pages[i >> 8] = 3;
+#endif
     geo_write_start_ += 4;
 }
 

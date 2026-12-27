@@ -754,8 +754,17 @@ bool Video::cells16(int cat, bool all) {
             const uint32_t col = uint32_t(__builtin_ctzll(bits)), from = row * 8 * 512 + col * 8;
             uint16_t *out = buffer.data() + from;
             const uint8_t near = tile_class_[0][row * 64 + col], far = tile_class_[2][row * 64 + col];
+            const auto whole = [&](int l, const uint16_t *pens) { // two pixels at a time
+                const uint16_t *p = pixmap_[l].data() + from; uint16_t *o = out;
+                for (uint32_t y = 0; y < 8; ++y, p += 512, o += 512)
+                    for (uint32_t x = 0; x < 8; x += 2) {
+                        uint32_t two; std::memcpy(&two, p + x, 4);
+                        two = pens[two & 0xffff] | uint32_t(pens[two >> 16]) << 16; std::memcpy(o + x, &two, 4);
+                    }
+            };
             const auto over = [&](int l, uint8_t cls, const uint16_t *pens) {
                 if ((cls & 1) != cat || !(cls & 2)) return; // the other layers', or empty
+                if (cls & 4) return whole(l, pens);
                 const uint16_t *p = pixmap_[l].data() + from; const uint8_t *f = flags_[l].data() + from;
                 uint16_t *o = out;
                 for (uint32_t y = 0; y < 8; ++y, p += 512, f += 512, o += 512)
@@ -765,10 +774,7 @@ bool Video::cells16(int cat, bool all) {
                 if (!all) for (uint32_t y = 0; y < 8; ++y) std::memset(out + y * 512, 0, 16);
                 over(2, far, pens1555_); over(0, near, pens1555_);
             } else {
-                if ((near & 1) || !(near & 4)) {
-                    const uint16_t *p = pixmap_[2].data() + from;
-                    for (uint32_t y = 0; y < 8; ++y, p += 512) for (uint32_t x = 0; x < 8; ++x) out[y * 512 + x] = pens565_[p[x]];
-                }
+                if ((near & 1) || !(near & 4)) whole(2, pens565_);
                 over(0, near, pens565_);
             }
         }

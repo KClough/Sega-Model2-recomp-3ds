@@ -94,15 +94,25 @@ These are for the recompiled game of older builds, not for the interpreters:
 The first build with the interpreters, played on 27 December 2026: it works, but a little slower than before, and the sound broke
 up in a few sections. In its log 885 fields took longer than 17.4 ms; the slowest ten seconds, a race's start, ran at 83 % speed.
 
-Since then the main core has less to do: in the emulator's scripted race 11.2 to 17.8 ms a field became 8.6 to 14.2, averaged over 200 fields. Only the 8 x 8 cells whose tiles changed are composed, and the right eye reuses the left one's commands. The sound
-board also runs on alone while the game is late. These changes have not been run on the console yet.
+Since then the main core has less to do: only the 8 x 8 cells whose tiles changed are composed, the right eye reuses the left one's
+commands, and only the written pages of the geometry list are copied. The sound board runs on alone while the game is late.
+Timed on the console the same evening, a scripted race of 6,000 fields in stereo, two runs of each (24 December: the recompiled game):
+
+| | 24 December | first interpreters | now |
+|---|---|---|---|
+| fields over 17.4 ms | 411, 418 | 337, 343 | 70, 71 |
+| speed at the race's start | 90 % | 90 % | 100 % |
+| pictures a second there | 51.8 | 51.7 | 56.6 |
+| sound gaps | 8, 9 | 8, 8 | 3, 3 |
+
+The race's loading still dips to 96 % speed for a moment. These were test runs of the .3dsx; the .cia has not been played yet.
 
 In the emulator (processor clock 160 %, a scripted race), the interpreters add 1.1 to 1.5 ms a field to the main core and 0.7 to
 0.9 ms to the sound. Races hold 57.5 pictures a second there, as before, and both builds dip to about 52 while a race loads.
 
 ## Not checked yet
 
-- The faster build's speed and sound on the console.
+- The faster build played by hand, and as a .cia, on the console.
 - The C-stick pedals: emulator only so far.
 - Smoothing at the full rate: held-still scenes took 11 to 16 ms of the GPU, races were not tried.
 - Objects the arcade drops outside its 4:3 view may appear late at the far sides in widescreen.

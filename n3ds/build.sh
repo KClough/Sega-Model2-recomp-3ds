@@ -39,7 +39,7 @@ if [ "$T" = 3ds ]; then
 else ARCH="-DTHREAD_LOCAL= -Wno-non-pod-varargs"; CC=clang CXX=clang++; SF="-I$S/platform/vita/softfloat"; fi
 # CHECK=1: stop at a null or misaligned access, which an emulator lets through and the console does not
 [ -z "${CHECK:-}" ] || ARCH="$ARCH -fsanitize=null,alignment -fsanitize-undefined-trap-on-error"
-OPT="${OPT:--O2} -fno-fast-math -ffp-contract=off -fno-math-errno -w -MMD"
+OPT="${OPT:--O3} -fno-fast-math -ffp-contract=off -fno-math-errno -w -MMD"
 cat > "$O/cc.sh" <<X
 #!/bin/sh
 o="$O/obj/\$(echo "\$1" | sed 's|^$S/||;s|.*/out/||' | tr / _).o"

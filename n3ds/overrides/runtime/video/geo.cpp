@@ -5,6 +5,7 @@
 #include <cstring>
 #include <limits>
 #include <utility>
+#include "runtime/tgp/buffer_pages.h"
 #define N3DS_GEO_CORE_TU 1
 #include "../../../../src/runtime/video/geo.cpp"
 #undef Geo
@@ -70,7 +71,14 @@ void Geo::parse(uint32_t read_start) {
     while (queued_ >= 2) finish_one();
     Job &j = jobs_[put_];
     put_ ^= 1;
-    std::memcpy(j.buffer.get(), live_, kBufferWords * 4);
+    const uint8_t mine = uint8_t(1 << (&j - jobs_));
+    for (uint32_t p = 0, n; p < std::size(g_buffer_pages); p = n + 1) { // the pages written since this copy was made, in runs
+        for (n = p; n < std::size(g_buffer_pages) && (g_buffer_pages[n] & mine); ++n) g_buffer_pages[n] &= uint8_t(~mine);
+        if (n > p) std::memcpy(j.buffer.get() + p * 256, live_ + p * 256, (n - p) * 1024);
+    }
+#ifdef GEO_PAGES_CHECK
+    if (std::memcmp(j.buffer.get(), live_, kBufferWords * 4)) throw std::runtime_error("a page was not marked");
+#endif
     j.start = read_start;
     j.zclip = zclip_;
     j.skip = skip_objects;

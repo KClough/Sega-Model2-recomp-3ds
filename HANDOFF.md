@@ -1,5 +1,18 @@
 # Handoff
 
+## New 3DS: only written pages of buffer RAM are copied; -O3 (2026-12-27)
+
+`runtime/tgp/buffer_pages.h`: TgpBoard marks the 1 KB pages it writes, and
+`Geo::parse` copies those instead of all 128 KB (1.25 ms a field in races on
+the console, 0.4 in the emulator). `cells16` moves two pixels at a time where
+a tile hides everything. `n3ds/build.sh` builds with -O3. Same RAM and hashes
+over 12,000 frames; the copy compared with the whole of buffer RAM on every
+field of a race (`EXTRA=-DGEO_PAGES_CHECK=1`).
+Timed on the console (scripted race, 6,000 fields, two runs each): fields
+over 17.4 ms 337/343 (first interpreters) to 70/71, the race's start 90 % to
+100 % speed, sound gaps 8 to 3. What is left: one 120 ms field where 80
+textures are decoded at once, and the fades before a race.
+
 ## New 3DS: a lighter main core, and sound that survives slow fields (2026-12-27)
 
 The first ROM-set CIA was played on the console: it works, a little slower
@@ -21,7 +34,7 @@ extra sound frames change when replies reach the game, so console runs are
 not repeatable to the bit; the scripted hashes stayed the same. Checked: RAM
 and hashes on the host over 12,000 frames (race, attract), pictures of 8
 moments in both eyes and in 2D the same byte for byte, `CHECK=1` clean.
-These changes are not yet run on the console.
+Console figures: see the entry above.
 
 ## New 3DS: the game runs from the player's ROM set; .cia and .3dsx releases (2026-12-27)
 

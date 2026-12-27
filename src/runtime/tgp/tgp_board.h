@@ -13,6 +13,9 @@
 #include "runtime/romset/rom_source.h"
 #include "runtime/tgp/tgp.h"
 #include "runtime/tgp/tgp_profile.h"
+#ifdef M2_N3DS
+#include "runtime/tgp/buffer_pages.h"
+#endif
 
 #include <cstdint>
 #include <deque>
