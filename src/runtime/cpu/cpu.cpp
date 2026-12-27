@@ -460,6 +460,9 @@ void Cpu::reset()
 	m_immediate_irq = 0;
 
 	memset(m_r, 0, sizeof(m_r));
+#ifdef M2_ROMCODE
+	for (uint32_t i = 0; i < 32; i++) m_r[32 + i] = i;
+#endif
 	memset(m_rcache, 0, sizeof(m_rcache));
 
 	m_r[I960_FP] = bus->read_dword(m_PRCB+24);

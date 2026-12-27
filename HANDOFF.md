@@ -1,5 +1,25 @@
 # Handoff
 
+## New 3DS: the game runs from the player's ROM set; .cia and .3dsx releases (2026-12-27)
+
+`n3ds/romcode/` replaces the recompiled code of the i960, the TGP and the
+68000 with interpreters behind the same functions (`gen::run`,
+`rt::tgpgen::run`, `sndgen::run`), so a build holds nothing of the ROMs and
+can be shared. `n3ds/romset.cpp` reads `/3ds/srally/srallyc.zip` at each
+start (CRC-checked, unpacked in 32 KB pieces into the images). The entry
+points the i960's reach analysis cannot find are looked for in the ROM's own
+tables at the start; what is still missed is decoded when first run.
+Shared code: `M2_ROMCODE` adds the literals 0-31 to `Cpu::m_r` as registers
+32-63 (and two to `m_fp`), and makes the board's accessors inline.
+Checked against the recompiled game on the host: race and attract scripts,
+12,000 frames each, the same RAM, hashes and sound levels. On the emulator at
+160 % clock +1.1-1.5 ms a field on the main core, +0.7-0.9 ms for the sound,
+races at 57.5 pictures/s; also run with null and alignment traps
+(`CHECK=1`). Not yet run on the console.
+The 3DS target of `n3ds/build.sh` now builds this; `ROMCODE=0` is the old way,
+for comparisons only. `n3ds/cia/build.sh` packages; the workflow publishes on
+a `3ds-v*` tag (it refuses while RELEASE.md has its placeholder).
+
 ## Vita: POLYGON ORDER HYBRID raises cut-outs, checker and dark flat polygons (2026-10-22)
 
 The user: with HYBRID, cut-out polygons, checker-transparent ones and very

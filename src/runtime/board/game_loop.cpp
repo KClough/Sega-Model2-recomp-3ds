@@ -4,6 +4,10 @@
 #include "runtime/sound/scsp_board.h"
 #include "runtime/sound/model1_board.h"
 
+#ifdef M2_ROMCODE
+#include "romcode/romcode.h"
+#endif
+
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -65,6 +69,9 @@ GameLoop::GameLoop(M2Board::Images img, bool sound_enabled) {
     ls_ = std::make_unique<Lockstep>(*cpu_);
     board_->attach(*cpu_, *ls_);
     cpu_->reset();
+#ifdef M2_ROMCODE
+    romcode::prepare_i960(*board_); // the i960 program is run from the ROM: no generated code
+#endif
     env_ = std::make_unique<gen::Env>(gen::Env{*cpu_, *ls_});
     ls_->add_callback(kProbe, [this] { probe(); });
 }

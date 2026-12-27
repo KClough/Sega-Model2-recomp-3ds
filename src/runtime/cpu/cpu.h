@@ -81,12 +81,20 @@ public:
 
     // Architectural state (MAME's names, so the transplanted code is unchanged).
     Bus *bus;
+#ifdef M2_ROMCODE
+    uint32_t m_r[0x40]{};                       // (32-63: the literals 0-31, for n3ds/romcode/i960_run.cpp; reset())
+#else
     uint32_t m_r[0x20]{};
+#endif
     enum { I960_RCACHE_SIZE = 4 };
     uint32_t m_rcache[I960_RCACHE_SIZE][0x10]{};
     uint32_t m_rcache_frame_addr[I960_RCACHE_SIZE]{};
     int32_t m_rcache_pos = 0;
+#ifdef M2_ROMCODE
+    double m_fp[6]{0, 0, 0, 0, 0.0, 1.0};       // (4, 5: the literals)
+#else
     double m_fp[4]{};
+#endif
     uint32_t m_SAT = 0, m_PRCB = 0, m_PC = 0, m_AC = 0, m_IP = 0, m_PIP = 0, m_ICR = 0;
     int m_immediate_irq = 0, m_immediate_vector = 0, m_immediate_pri = 0;
     int8_t m_irq_line_state[4]{};

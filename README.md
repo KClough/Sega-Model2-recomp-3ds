@@ -3,7 +3,8 @@ This project was developed with the help of **Claude Code**
 
 # Model 2 recomp: New Nintendo 3DS fork
 
-This fork adds a New 3DS app for **Sega Rally Championship** (arcade): see [n3ds/README.md](n3ds/README.md). Everything
+This fork adds a New 3DS app for **Sega Rally Championship** (arcade): see [n3ds/README.md](n3ds/README.md). It runs from
+your own ROM set and holds no code or data of the game. Everything
 below is the README of the original project,
 [Sega-Model2-recomp-PSVita](https://github.com/RetroValou/Sega-Model2-recomp-PSVita), which is for the PS Vita.
 

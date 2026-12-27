@@ -1,42 +1,42 @@
 # Sega Rally Championship (arcade) on the New Nintendo 3DS
 
-The Model 2A game, recompiled from your own `srallyc` ROM set, with a citro3d renderer for the New 3DS. It hasn't been
-tested on an original 3DS. Work in progress: there is no ready-made build, because one would contain code made from the ROMs. Please do
-not share one.
+Sega's Model 2A game for the New 3DS, with a citro3d renderer. It runs from your own `srallyc` ROM set. The program holds no
+ROMs, and no code or data made from them. A work in progress; it hasn't been tested on an original 3DS, which has less memory than it needs.
 
-- About 57.5 pictures a second on the console in stereo 3D, as in the arcade, with short dips. No frames are skipped.
-- Stereo 3D on the slider, and widescreen in races. Edge smoothing is optional: it halves the pictures a second.
+- Stereo 3D on the slider, and widescreen in races. No frames are skipped. Edge smoothing is optional: it halves the pictures a second.
 - Region (Japan, USA, Export) and difficulty chosen in a menu before the game loads.
 - Settings and high scores are saved.
 
-## Build
-
-You need Python 3, CMake, Ninja, a C++20 compiler, and [devkitPro](https://devkitpro.org) with devkitARM, libctru,
-citro3d and picasso (a recent libctru: the C-stick is read through `irrst`). Built so far on macOS only.
-
-1. In the repository's main folder, fetch the dependencies: `./setup.sh`, or `python3 scripts/setup.py`.
-2. Put your own ROM set at `roms/srallyc.zip` (see the main README for the accepted sets).
-3. Recompile the game: `python3 scripts/recompile.py --set srallyc --fast_inaccuracy --recomp-only`. With clang, set
-   `CXXFLAGS=-Wno-non-pod-varargs`.
-4. Build the app: `n3ds/build.sh srallyc 3ds 8` (8 = parallel jobs). It makes `n3ds/out/srallyc-3ds/srallyc.3dsx`.
-
-`DEBUG=1 n3ds/build.sh srallyc 3ds 8` makes `n3ds/out/srallyc-3ds-debug/srallyc.3dsx`, which shows the controls and timings
-on the bottom screen and adds a graphics test to the menu. In the normal build that screen is empty during the game.
-
-`COMPILE_ONLY=1` compiles everything except the recompiled game and needs no ROM set. GitHub runs it on each push
-(`.github/workflows/3ds.yml`).
-
 ## Install
 
-Copy to the SD card:
+Take `srally.cia` (for the HOME menu, installed with FBI) or `srally.3dsx` (for the Homebrew Launcher, in `/3ds/srally/`) from the
+[releases](https://github.com/KClough/Sega-Model2-recomp-3ds/releases), and put on the SD card:
 
-| From | To |
+| File | Place |
 |---|---|
-| `n3ds/out/srallyc-3ds/srallyc.3dsx` | `/3ds/srally/srallyc.3dsx` |
-| `build_segarally/recomp/srallyc/rom_cache/*.bin` | `/3ds/srally/srallyc/` |
+| your own ROM set, MAME's `srallyc` (Sega Rally Championship, Revision C), as one zip | `/3ds/srally/srallyc.zip` |
+| the console's DSP firmware, for sound (the DSP1 app makes it) | `/3ds/dspfirm.cdc` |
 
-The sound needs the console's DSP firmware dump at `/3ds/dspfirm.cdc`, as other homebrew does. Start the game from the
-Homebrew Launcher.
+Every file of the set is checked (CRC-32) each time the game loads; if some are missing or different, the program lists them.
+The `.bin` files older builds needed in `/3ds/srally/srallyc/` are no longer used.
+
+## Build
+
+You need Python 3, git, and [devkitPro](https://devkitpro.org) with devkitARM, libctru, citro3d and picasso (a recent libctru: the
+C-stick is read through `irrst`). No ROMs are needed. GitHub builds each push the same way, in the image `devkitpro/devkitarm:20260610`
+(`.github/workflows/3ds.yml`); a tag `3ds-v*` publishes the files.
+
+1. Fetch the dependencies: `./setup.sh`, or `python3 scripts/setup.py --no-build`.
+2. `n3ds/build.sh srallyc 3ds 8` (8 = parallel jobs) makes `n3ds/out/srallyc-3ds-romcode/srallyc.3dsx`.
+3. `n3ds/cia/build.sh 8` makes `srally.3dsx` and `srally.cia` in `n3ds/out/release/`. It also needs
+   [makerom](https://github.com/3DSGuy/Project_CTR) and perl.
+
+`DEBUG=1 n3ds/build.sh srallyc 3ds 8` makes a build that shows the controls and timings on the bottom screen and adds a graphics
+test to the menu. In the normal build that screen is empty during the game.
+
+`ROMCODE=0` builds the recompiled game instead, to compare with. It needs your ROM set at `roms/srallyc.zip` and
+`python3 scripts/recompile.py --set srallyc --fast_inaccuracy --recomp-only` first. That build holds code made from the ROMs:
+do not share it.
 
 ## Controls
 
@@ -60,7 +60,11 @@ Quit that way: the settings, the scores and `play-log.txt` (timings) are written
 
 ## How it works
 
-- Main core: the recompiled game, the tile layers and the draw lists. Core 2: the geometrizer, then the sound board.
+- `romset.cpp`: the ROM zip is unpacked in 32 KB pieces straight into the board's memory images, in 7.6 s in the emulator.
+- `romcode/`: the game's three programs (the i960's, the geometry coprocessor's, the sound board's 68000) are interpreted from the ROM
+  set, decoded once into small operations. Over 12,000 frames of a scripted race, and 12,000 of the attract mode, the whole memory ends
+  the same as with the recompiled game.
+- Main core: the game, the tile layers and the draw lists. Core 2: the geometrizer, then the sound board.
 - `renderer.cpp`: each polygon has one depth, in the arcade's own order. Both eyes draw the same vertices, moved sideways by
   the shader (`model2.v.pica`). Overlays at a single distance (the rev needle, the mirror's frame) stay on the screen.
 - Smoothing draws twice the height and lets the display transfer average it. With the slider down the screen's 800-pixel
@@ -76,7 +80,8 @@ Quit that way: the settings, the scores and `play-log.txt` (timings) are written
 
 ## Measured on a New 3DS
 
-Milliseconds, 2-second averages in a race played by hand, stereo and widescreen, no smoothing, 24 December 2026:
+Milliseconds, 2-second averages in a race played by hand, stereo and widescreen, no smoothing, 24 December 2026.
+These are for the recompiled game of older builds, not for the interpreters:
 
 | | average | highest | budget |
 |---|---|---|---|
@@ -86,8 +91,12 @@ Milliseconds, 2-second averages in a race played by hand, stereo and widescreen,
 | geometry and sound, core 2 | 11.2 | 15.2 | 17.4 |
 | GPU | 10.5 | 14.4 | 17.4 |
 
+In the emulator (processor clock 160 %, a scripted race), the interpreters add 1.1 to 1.5 ms a field to the main core and 0.7 to
+0.9 ms to the sound. Races hold 57.5 pictures a second there, as before, and both builds dip to about 52 while a race loads.
+
 ## Not checked yet
 
+- The interpreters' speed on the console.
 - The C-stick pedals: emulator only so far.
 - Smoothing at the full rate: held-still scenes took 11 to 16 ms of the GPU, races were not tried.
 - Objects the arcade drops outside its 4:3 view may appear late at the far sides in widescreen.
@@ -96,6 +105,6 @@ Milliseconds, 2-second averages in a race played by hand, stereo and widescreen,
 ## Testing
 
 `go.sh <tag> <frames> <shots...>` builds, runs a script in [Azahar](https://azahar-emu.org) and prints the log (macOS;
-`PACE=1` real time, `CLOCK=160` close to the console's speed). `build.sh srallyc host` builds `tools/probe.cpp`, which writes
+`PACE=1` real time, `CLOCK=160` close to the console's speed). `build.sh srallyc host` (`ROMCODE=1`: with the interpreters) builds `tools/probe.cpp`, which writes
 the software renderer's pictures, and `tools/compare.sh` puts the two side by side. The script commands are at the top of
 `main.cpp` and in its `load_test`.

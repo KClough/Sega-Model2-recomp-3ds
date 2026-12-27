@@ -1,9 +1,10 @@
-// Sega Rally (arcade, Model 2A) on the New 3DS: the recompiled game on the main core, its sound board and
-// geometrizer on core 2, the picture by renderer.cpp. Data: sdmc:/3ds/srally/<set>/*.bin (made from the ROM set).
+// Sega Rally (arcade, Model 2A) on the New 3DS: the game on the main core, its sound board and geometrizer
+// on core 2, the picture by renderer.cpp. Data: the player's own ROM set, sdmc:/3ds/srally/<set>.zip (romset.cpp).
 // Test runs: sdmc:/3ds/srally/test.txt, "frames <n>", "shot <board frame>", "pace" (real time; else flat out);
 // its inputs come from <set>/inputs.txt, the log goes to log.txt, the pictures to shot<frame>.ppm.
 #include "renderer.h"
 #include "n3ds_thread.h"
+#include "romset.h"
 #include "games/game.h"
 #include "tools/common/input_script.h"
 #include <malloc.h>
@@ -14,6 +15,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <sys/stat.h>
 #include <cstring>
 #include <new>
 #include <set>
@@ -56,13 +58,6 @@ static void open_log(const char *name, bool keep) {
 }
 static double ms(u64 t) { return double(t) / CPU_TICKS_PER_MSEC; }
 
-static std::vector<uint8_t> load(const std::string &p) {
-    FILE *f = std::fopen(p.c_str(), "rb"); if (!f) throw std::runtime_error("cannot open " + p);
-    std::fseek(f, 0, SEEK_END); const long n = std::ftell(f); std::fseek(f, 0, SEEK_SET);
-    std::vector<uint8_t> v; v.resize(size_t(n));
-    for (size_t at = 0; at < v.size();) { const size_t k = std::fread(v.data() + at, 1, std::min<size_t>(v.size() - at, 1 << 20), f); if (!k) throw std::runtime_error("short read " + p); at += k; }
-    std::fclose(f); return v;
-}
 template <class T> static void load_nv(const char *name, T &to) {
     if (FILE *f = std::fopen((std::string(DIR) + name).c_str(), "rb")) {
         std::vector<uint8_t> v(to.size()); const size_t n = std::fread(v.data(), 1, v.size(), f); std::fclose(f);
@@ -72,19 +67,13 @@ template <class T> static void load_nv(const char *name, T &to) {
 template <class T> static void save_nv(const char *name, const T &from) {
     if (FILE *f = std::fopen((std::string(DIR) + name).c_str(), "wb")) { std::fwrite(from.data(), 1, from.size(), f); std::fclose(f); }
 }
+static std::string rom_zip() { return std::string(DIR) + rt::game().set + ".zip"; }
 static rt::M2Board::Images load_images() {
-    const std::string d = std::string(DIR) + rt::game().set + "/";
-    rt::M2Board::Images img;
+    const u64 from = svcGetSystemTick(); int shown = -1;
     g_linear = Images;
-    img.program = load(d + "program.bin"); img.main_data = load(d + "main_data.bin");
-    size_t used = img.main_data.size(); // without its blank tail (M2Board maps what is there)
-    while (used > 0x100000 && std::all_of(img.main_data.begin() + long(used - 0x100000), img.main_data.begin() + long(used), [](uint8_t b) { return b == 0; })) used -= 0x100000;
-    if (used < img.main_data.size()) { std::vector<uint8_t> t(img.main_data.begin(), img.main_data.begin() + long(used)); img.main_data.swap(t); }
-    img.copro_tables = load(d + "copro_tables.bin"); img.copro_data = load(d + "copro_data.bin");
-    img.polygons = load(d + "polygons.bin"); img.textures = load(d + "textures.bin");
-    img.sound_program = load(d + "sound_program.bin");
-    img.samples = load(d + "samples.bin");
+    rt::M2Board::Images img = n3ds::load_rom_set(rom_zip(), [&](int p) { if (p / 5 != shown) shown = p / 5, std::printf("\r  %d%% ", p), gfxFlushBuffers(); });
     g_linear = None;
+    note("\nthe ROM set took %.1f s\n", ms(svcGetSystemTick() - from));
     return img;
 }
 
@@ -314,12 +303,13 @@ static void play() {
     Test test = load_test();
     if (test.bench) bench_run(test);
     if (test.on && !test.names) open_log("log", false);
+    if (FILE *f = std::fopen(rom_zip().c_str(), "rb")) std::fclose(f); else load_images(); // (it says what is missing, before the menu)
     Look look = test.look; const bool known = test.on || look.load();
     if (!test.on && menu(!known)) { test.on = test.bench = true; bench_run(test); }
     else if (!test.keys.empty()) { menu(!look.load(), -1, -1, test.keys.c_str()); shot_bottom(0); }
     else if (test.country >= 0) { menu(false, std::min(test.country, 2), std::min(std::max(test.difficulty, 0), 3)); shot_bottom(0); }
     if (!g_log) open_log(test.bench ? "graphics-test" : "play-log", true);
-    consoleClear(); say("loading the game...\n");
+    consoleClear(); say("\n  Loading the game from your ROM set...\n\n");
     rt::M2Board::Images img = load_images();
     g_linear = Layers; rt::GameLoop game(std::move(img), true); g_linear = None;
     rt::M2Board &board = game.board(); rt::Video &video = board.video();
@@ -414,7 +404,11 @@ int main() {
     gfxInitDefault(); consoleInit(GFX_BOTTOM, nullptr); irrstInit(); osSetSpeedupEnable(true);
     bool n3 = false; APT_CheckNew3DS(&n3); note("Sega Rally Championship (arcade)\nnew3ds %d\n", n3);
     bool failed = false;
-    try { play(); } catch (const std::exception &e) { if (!g_log) open_log("play-log", true); say("STOPPED: %s\n", e.what()); failed = true; }
+    ::mkdir("sdmc:/3ds", 0777); ::mkdir("sdmc:/3ds/srally", 0777);
+    try { play(); }
+    catch (const n3ds::RomSetError &e) { if (!g_log) open_log("play-log", true); consoleClear(); say("\n%s\n\n\nSTART: leave\n", e.what()); gfxFlushBuffers(); failed = true; }
+    catch (const std::bad_alloc &) { if (!g_log) open_log("play-log", true); say("\nNot enough memory. This needs a New 3DS.\n\nSTART: leave\n"); failed = true; }
+    catch (const std::exception &e) { if (!g_log) open_log("play-log", true); say("STOPPED: %s\n", e.what()); failed = true; }
     if (failed) while (aptMainLoop()) { hidScanInput(); if (hidKeysDown() & KEY_START) break; gspWaitForVBlank(); }
     if (g_log) std::fclose(g_log);
     C3D_Fini(); irrstExit(); gfxExit();

@@ -104,7 +104,7 @@ private:
 #error "M2_INLINE_BUS needs the ROM in memory: not with M2_DC_MEMORY"
 #endif
 
-#ifdef M2_INLINE_BUS
+#if defined(M2_INLINE_BUS) || defined(M2_ROMCODE)
 class M2Board final : public Bus { // final: the inlined bus (gen::BoardMem) calls it directly
 #else
 class M2Board : public Bus {
@@ -141,7 +141,7 @@ public:
     void write_dword(uint32_t addr, uint32_t data) override;
     uint16_t flags(uint32_t addr) override { return page(addr).burst ? Cpu::BURST : 0; }
 
-#ifdef M2_INLINE_BUS
+#if defined(M2_INLINE_BUS) || defined(M2_ROMCODE)
     // The inlined bus (gen::BoardMem, m2recomp --board). Its first stage reads
     // these directly; the rest are its direct calls.
     uint8_t *work_ram() { return work_.data(); }               // 0x00500000, 1 MB
