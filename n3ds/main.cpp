@@ -7,6 +7,7 @@
 #include "romset.h"
 #include "games/game.h"
 #include "tools/common/input_script.h"
+#include "frontend/controls.h" // (the Vita's: steer_step)
 #include <malloc.h>
 #include <algorithm>
 #include <array>
@@ -148,12 +149,17 @@ private:
 // START start, SELECT coin. L + R + START + SELECT: quit.
 struct Pad { u32 held = 0; int x = 0, pedal = 0; }; // the buttons, the Circle Pad's x, the C-stick's y (each about -150..150)
 static Pad read_pad() { circlePosition c, s; hidCircleRead(&c); irrstCstickRead(&s); return {hidKeysHeld(), c.dx, s.dy}; }
+// Gentle: small pushes steer less (half a push 3/8 of the wheel) and the wheel turns to where the stick is instead of jumping there, 150 ms
+// from the middle to nearly full lock. Direct: the wheel is where the stick is.
+static bool g_gentle = false;
 static rt::Inputs controls(const Pad &pad) {
     static int gear = 1; static u32 before = 0;
     const u32 held = pad.held, down = held & ~before; before = held;
     float s = float(pad.x) / 150.0f; constexpr float dead = 0.1f;
     s = std::fabs(s) < dead ? 0.0f : std::clamp((s - std::copysign(dead, s)) / (1.0f - dead), -1.0f, 1.0f);
     if (held & (KEY_DLEFT | KEY_DRIGHT)) s = float(!!(held & KEY_DRIGHT)) - float(!!(held & KEY_DLEFT));
+    static float wheel = 0; static const float rate = vita::steer_rate_for_ms(150); // (called once a field)
+    s = wheel = g_gentle ? vita::steer_step(wheel, s * (1.0f + std::fabs(s)) / 2.0f, rate) : s;
     rt::Inputs in;
     in.steer = uint8_t(std::lround(128.0f + 96.0f * s));
     const auto pedal = [](int push) { return uint8_t(0x20 + std::clamp((push - 20) * 0xc0 / 100, 0, 0xc0)); }; // (full before the stick's end)
@@ -172,10 +178,10 @@ static rt::Inputs controls(const Pad &pad) {
 // The stereo's strength (pixels each side at the horizon, slider full up) and the distance that sits on the screen;
 // a picture for every field, or smoothed ones for every second (Y); widescreen (a tap). Kept in settings.txt.
 struct Look {
-    float pixels = 8, plane = 4, bias = -0.5f; bool smooth = false, wide = true; // smooth: half the pictures, smoothed
+    float pixels = 8, plane = 4, bias = -0.5f; bool smooth = false, wide = true, gentle = true; // smooth: half the pictures, smoothed
     u32 options = n3ds::Renderer::Depth16 | n3ds::Renderer::FrontFirst; // (the same picture, less for the GPU to do)
-    bool load() { FILE *f = std::fopen(DIR "settings.txt", "r"); if (!f) return false; int c, d, e; const int n = std::fscanf(f, "%d %d %d", &c, &d, &e); if (n >= 2) wide = d; if (n == 3) smooth = e; std::fclose(f); return true; } // (the first: the smoothing of older builds)
-    void save() const { if (FILE *f = std::fopen(DIR "settings.txt", "w")) { std::fprintf(f, "1 %d %d\n", wide, smooth); std::fclose(f); } }
+    bool load() { FILE *f = std::fopen(DIR "settings.txt", "r"); if (!f) return false; int c, d, e, g; const int n = std::fscanf(f, "%d %d %d %d", &c, &d, &e, &g); if (n >= 2) wide = d; if (n >= 3) smooth = e; if (n >= 4) gentle = g; std::fclose(f); return true; } // (the first: the smoothing of older builds)
+    void save() const { if (FILE *f = std::fopen(DIR "settings.txt", "w")) { std::fprintf(f, "1 %d %d %d\n", wide, smooth, gentle); std::fclose(f); } }
     void adjust(u32 down) { if (down & KEY_Y) smooth = !smooth; if (down & KEY_TOUCH) wide = !wide; }
 };
 
@@ -193,11 +199,11 @@ struct Cabinet {
         const auto made = rom; load_nv("eeprom.bin", rom); if (!good()) rom = made;
     }
 };
-// The menu before the game: country and difficulty. first: never shown before, so USA and Easy are picked.
+// The menu before the game: country, difficulty and steering. first: never shown before, so USA and Easy are picked.
 // keys: pressed instead of the buttons, for tests (u d l r a s).
-static bool menu(bool first, int country = -1, int difficulty = -1, const char *keys = nullptr) {
+static bool menu(bool first, bool &gentle, int country = -1, int difficulty = -1, const char *keys = nullptr) {
     Cabinet c; const bool ask = country < 0;
-    int pick[2] = {first ? 1 : c.rom[9], first ? 1 : c.rom[12]}, row = 2; const int count[2] = {3, 4}, rows = kDebug ? 4 : 3; bool bench = false;
+    int pick[3] = {first ? 1 : c.rom[9], first ? 1 : c.rom[12], !gentle}, row = 3; const int count[3] = {3, 4, 2}, rows = kDebug ? 5 : 4; bool bench = false;
     if (!ask) pick[0] = country, pick[1] = difficulty;
     for (bool draw = true; aptMainLoop();) {
         if (draw) {
@@ -205,21 +211,22 @@ static bool menu(bool first, int country = -1, int difficulty = -1, const char *
             std::printf("\n  SEGA RALLY CHAMPIONSHIP (arcade)\n\n\n");
             std::printf(" %c Region       < %s >\n\n", row == 0 ? '>' : ' ', Cabinet::kCountry[pick[0]]);
             std::printf(" %c Difficulty   < %s >\n\n", row == 1 ? '>' : ' ', Cabinet::kDifficulty[pick[1]]);
-            std::printf(" %c Start the game\n\n", row == 2 ? '>' : ' ');
-            std::printf(kDebug ? " %c Graphics test (3 minutes)\n\n\n" : "\n", row == 3 ? '>' : ' ');
+            std::printf(" %c Steering     < %s >\n\n", row == 2 ? '>' : ' ', pick[2] ? "Direct" : "Gentle");
+            std::printf(" %c Start the game\n\n", row == 3 ? '>' : ' ');
+            std::printf(kDebug ? " %c Graphics test (3 minutes)\n\n\n" : "\n", row == 4 ? '>' : ' ');
             std::printf("   Up/Down     choose a line\n   Left/Right  change it\n   A           next, start\n   START       start now\n\n\n");
-            std::printf("   Japan has Japanese text;\n   USA and Export have English.\n   Easy gives more time at checkpoints.\n");
+            std::printf("   Japan has Japanese text;\n   USA and Export have English.\n   Easy gives more time at checkpoints.\n   Gentle turns the wheel smoothly.\n");
             gfxFlushBuffers(); draw = false;
         }
         gspWaitForVBlank(); if (!ask) break;
         hidScanInput(); u32 down = hidKeysDown();
         if (keys && *keys) { const char k = *keys++; down = k == 'u' ? KEY_DUP : k == 'd' ? KEY_DDOWN : k == 'l' ? KEY_DLEFT : k == 'r' ? KEY_DRIGHT : k == 'a' ? KEY_A : KEY_START; }
-        if (down & KEY_START || (down & KEY_A && row >= 2)) { bench = row == 3; break; }
+        if (down & KEY_START || (down & KEY_A && row >= 3)) { bench = row == 4; break; }
         if (down & KEY_UP) row = (row + rows - 1) % rows, draw = true;
         if (down & (KEY_DOWN | KEY_A)) row = (row + 1) % rows, draw = true;
-        if (row < 2 && down & (KEY_LEFT | KEY_RIGHT)) pick[row] = (pick[row] + (down & KEY_RIGHT ? 1 : count[row] - 1)) % count[row], draw = true;
+        if (row < 3 && down & (KEY_LEFT | KEY_RIGHT)) pick[row] = (pick[row] + (down & KEY_RIGHT ? 1 : count[row] - 1)) % count[row], draw = true;
     }
-    c.rom[9] = uint8_t(pick[0]); c.rom[12] = uint8_t(pick[1]); c.seal(); save_nv("eeprom.bin", c.rom);
+    gentle = !pick[2]; c.rom[9] = uint8_t(pick[0]); c.rom[12] = uint8_t(pick[1]); c.seal(); save_nv("eeprom.bin", c.rom);
     return bench;
 }
 struct Press { u64 frame, hold; u32 key; int x, pedal; };
@@ -228,7 +235,7 @@ struct Test { bool on = false, pace = false, save = false; std::vector<Press> pr
     Pad pad(u64 at) const { Pad p; for (const Press &e : presses) if (at >= e.frame && at < e.frame + e.hold) { p.held |= e.key; p.x += e.x, p.pedal += e.pedal; } return p; }
 };
 static Test load_test() {
-    Test t; FILE *f = std::fopen(DIR "test.txt", "r"); if (!f) return t;
+    Test t; t.look.gentle = false; FILE *f = std::fopen(DIR "test.txt", "r"); if (!f) return t;
     t.on = true; char w[32]; unsigned long n;
     while (std::fscanf(f, "%31s", w) == 1) {
         if (!std::strcmp(w, "pace")) t.pace = true;
@@ -237,6 +244,7 @@ static Test load_test() {
         else if (!std::strcmp(w, "rate")) { if (std::fscanf(f, "%d", &t.rate) != 1) break; } // 1: a picture every field, 2: every second one (else 2 with smoothing)
         else if (!std::strcmp(w, "bench")) t.bench = true; // the graphics test
         else if (!std::strcmp(w, "names")) t.names = true;
+        else if (!std::strcmp(w, "gentle")) t.look.gentle = true;
         else if (!std::strcmp(w, "options")) { if (std::fscanf(f, "%lu", &n) != 1) break; t.look.options = u32(n); } // Renderer::Option
         else if (!std::strcmp(w, "menu")) { if (std::fscanf(f, "%d %d", &t.country, &t.difficulty) != 2) break; } // country 0-2, difficulty 0-3 (with save)
         else if (!std::strcmp(w, "keys")) { char k[32]; if (std::fscanf(f, "%31s", k) != 1) break; t.keys = k; } // the menu's
@@ -318,9 +326,11 @@ static void play() {
     if (test.on && !test.names) open_log("log", false);
     if (FILE *f = std::fopen(rom_zip().c_str(), "rb")) std::fclose(f); else load_images(); // (it says what is missing, before the menu)
     Look look = test.look; const bool known = test.on || look.load();
-    if (!test.on && menu(!known)) { test.on = test.bench = true; bench_run(test); }
-    else if (!test.keys.empty()) { menu(!look.load(), -1, -1, test.keys.c_str()); shot_bottom(0); }
-    else if (test.country >= 0) { menu(false, std::min(test.country, 2), std::min(std::max(test.difficulty, 0), 3)); shot_bottom(0); }
+    if (!test.on && menu(!known, look.gentle)) { test.on = test.bench = true; bench_run(test); }
+    else if (!test.keys.empty()) { { const bool first = !look.load(); menu(first, look.gentle, -1, -1, test.keys.c_str()); } shot_bottom(0); }
+    else if (test.country >= 0) { menu(false, look.gentle, std::min(test.country, 2), std::min(std::max(test.difficulty, 0), 3)); shot_bottom(0); }
+    if (!test.on) look.save(); // (the steering chosen, also if the game is left with HOME)
+    g_gentle = look.gentle;
     if (!g_log) open_log(test.bench ? "graphics-test" : "play-log", true);
     consoleClear(); say("\n  Loading the game from your ROM set...\n\n");
     rt::M2Board::Images img = load_images();

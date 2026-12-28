@@ -1,5 +1,17 @@
 # Handoff
 
+## New 3DS: a choice of steering, Gentle or Direct (2026-12-27)
+
+The player ran out of time in the second race at full speed and asked whether
+the timer or the pedal was off. Neither: in MAME 0.288 with the same script
+(accelerator held, no steering) the timer and Easy's 30 seconds at the first
+checkpoint are the same, and the checkpoint is reached after 1,607 frames,
+here 1,609; the pedal is full from 75 % on. The menu now offers Gentle
+steering: the Vita's `steer_step` at 150 ms and half a push giving 3/8 of the
+wheel. Direct is as before (same hashes). Kept as the fourth number in
+settings.txt; scripted runs use Direct unless test.txt says `gentle`. Not yet
+judged on the console.
+
 ## New 3DS: only written pages of buffer RAM are copied; -O3 (2026-12-27)
 
 `runtime/tgp/buffer_pages.h`: TgpBoard marks the 1 KB pages it writes, and

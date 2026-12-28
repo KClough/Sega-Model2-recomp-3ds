@@ -4,7 +4,8 @@ Sega's Model 2A game for the New 3DS, with a citro3d renderer. It runs from your
 ROMs, and no code or data made from them. A work in progress; it hasn't been tested on an original 3DS, which has less memory than it needs.
 
 - Stereo 3D on the slider, and widescreen in races. When a field runs late, its picture is left out so that the game and its sound keep their speed. Edge smoothing is optional: it halves the pictures a second.
-- Region (Japan, USA, Export) and difficulty chosen in a menu before the game loads.
+- Region (Japan, USA, Export), difficulty and steering chosen in a menu before the game loads. Gentle steering turns the wheel
+  smoothly and less for small pushes; Direct puts it where the Circle Pad is.
 - Settings and high scores are saved.
 
 ## Install
