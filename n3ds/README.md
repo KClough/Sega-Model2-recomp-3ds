@@ -106,14 +106,18 @@ Timed on the console the same evening, a scripted race of 6,000 fields in stereo
 | pictures a second there | 51.8 | 51.7 | 56.6 |
 | sound gaps | 8, 9 | 8, 8 | 3, 3 |
 
-The race's loading still dips to 96 % speed for a moment. These were test runs of the .3dsx; the .cia has not been played yet.
+The race's loading still dips to 96 % speed for a moment. These were test runs of the .3dsx.
+
+The .cia of that build was then played by hand the same evening, up to the third race: 99.9 % of the arcade's speed on average, and
+2 of its 134 log lines under 98 %.
 
 In the emulator (processor clock 160 %, a scripted race), the interpreters add 1.1 to 1.5 ms a field to the main core and 0.7 to
 0.9 ms to the sound. Races hold 57.5 pictures a second there, as before, and both builds dip to about 52 while a race loads.
 
 ## Not checked yet
 
-- The faster build played by hand, and as a .cia, on the console.
+- Gentle steering: emulator only so far. The console was played with what the menu now calls Direct.
+- The game from start to finish.
 - The C-stick pedals: emulator only so far.
 - Smoothing at the full rate: held-still scenes took 11 to 16 ms of the GPU, races were not tried.
 - Objects the arcade drops outside its 4:3 view may appear late at the far sides in widescreen.

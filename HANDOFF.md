@@ -1,5 +1,12 @@
 # Handoff
 
+## New 3DS: release 3ds-v0.1.0 (2026-12-27)
+
+First public .cia and .3dsx. `n3ds/RELEASE.md` and `n3ds/README.md` now say
+what was played on the console: the build before the steering choice, as a
+.cia, up to the third race, 99.9 % speed on average. Gentle steering has run
+in the emulator only. No code changed.
+
 ## New 3DS: a choice of steering, Gentle or Direct (2026-12-27)
 
 The player ran out of time in the second race at full speed and asked whether

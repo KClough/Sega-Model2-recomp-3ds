@@ -15,8 +15,9 @@ Every start checks and unpacks the ROM set, which takes a few seconds. SELECT is
 
 What has been tested:
 
-- On a New 3DS: UPDATE AFTER THE CONSOLE TEST
-- In the Azahar emulator: the same CIA runs a scripted race, with the 3D slider up and down.
+- On my New 3DS: I played the build just before this one from the HOME menu, up to the third race. It ran at 99.9 % of the arcade's speed on average, with short dips. I haven't finished the game.
+- New since that build, and checked only in the emulator: the Gentle steering, which is what you get at first. Direct, in the menu before the game, is the steering I played with.
+- In the Azahar emulator: the same code as this release runs a scripted race in stereo 3D with either steering.
 
 Controls and more in the [README](https://github.com/KClough/Sega-Model2-recomp-3ds/blob/n3ds/n3ds/README.md). Please report problems as [GitHub issues](https://github.com/KClough/Sega-Model2-recomp-3ds/issues).
 
